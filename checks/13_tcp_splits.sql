@@ -12,12 +12,14 @@
 -- released 27.8 / 3.9 (SYN counter broken: 31.7 counted), Engelen et al.'s
 -- corrected version 1.0 / 1.2, LS23PR 0.7 / 1.1, LSPR24 2.4 / 10.9, an internal capture
 -- with our Engelen-lineage build 0.6 / 18.5.
+-- Flows starting in the same second are ordered largest first (the connection
+-- before its fragments), then by a row hash, so that reruns agree.
 with t as (
-  select ts, syn, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
+  select ts, syn, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts, duration_us, hash(f) h,
          least(src_ip || '#' || src_port, dst_ip || '#' || dst_port)
            || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k
   from f where proto = 6 and src_ip is not null),
-r as (select *, row_number() over (partition by k order by ts) rn from t),
+r as (select *, row_number() over (partition by k order by ts, pkts desc, duration_us desc, h) rn from t),
 s as (
   select count(*) n,
          count(syn) = 0 or avg((syn = 0)::int) > 0.5 flags_broken,

@@ -23,7 +23,7 @@ grid as (select gap_s, count(*) k from g where gap_s >= 60 group by 1 order by k
 agg as (
   select count(*) spikes, count(*) filter (where aligned) aligned_n,
          string_agg(case when aligned then strftime(to_timestamp(s), '%Y-%m-%d %H:%M:%SZ') end, ', ' order by s) aligned_list,
-         string_agg(case when not aligned then strftime(to_timestamp(s), '%Y-%m-%d %H:%M:%SZ') end, ', ' order by n desc) other_list
+         string_agg(case when not aligned then strftime(to_timestamp(s), '%Y-%m-%d %H:%M:%SZ') end, ', ' order by n desc, s) other_list
   from sp)
 select 'file_boundaries',
        case when (select count(*) from r) = 0 then 'n/a'

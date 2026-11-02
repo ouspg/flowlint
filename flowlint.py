@@ -229,7 +229,8 @@ def main():
             duration::double duration, history, conn_state, missed_bytes::bigint missed_bytes from raw""")
     for sql in sorted(checkdir.glob("*.sql")):
         try:
-            for row in con.execute(sql.read_text()).fetchall():
+            # Rows of a multi-row check by check name: UNION ALL order varies by run.
+            for row in sorted(con.execute(sql.read_text()).fetchall(), key=lambda r: r[0]):
                 results.append(dict(zip(["check", "verdict", "affected", "total", "detail"], row)))
         except duckdb.Error as e:
             results.append({"check": sql.stem, "verdict": "error", "affected": None,

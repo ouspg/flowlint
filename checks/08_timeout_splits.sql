@@ -1,11 +1,12 @@
 -- Flow-timeout continuations: long connections are cut at the flow timeout and
 -- re-emitted as new SYN-less flows on the same 5-tuple, so SYN-less starts
--- come in bursts spaced exactly by the timeout.
+-- come in bursts spaced exactly by the timeout. Flows starting in the same
+-- second are ordered longest first, then by a row hash, so that reruns agree.
 with c as (
   select src_ip, dst_ip, src_port, dst_port, ts, duration_us,
-         lead(ts) over (partition by src_ip, dst_ip, src_port, dst_port order by ts) nts,
-         lead(syn) over (partition by src_ip, dst_ip, src_port, dst_port order by ts) nsyn
-  from f where proto = 6 and ts is not null),
+         lead(ts) over w nts, lead(syn) over w nsyn
+  from f where proto = 6 and ts is not null
+  window w as (partition by src_ip, dst_ip, src_port, dst_port order by ts, duration_us desc, hash(f))),
 cap as (select max(duration_us) / 1e6 cap_s from f)
 select 'timeout_splits',
        case when count(*) = 0 then 'n/a'

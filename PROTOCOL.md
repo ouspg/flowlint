@@ -102,3 +102,9 @@ confirmatory only on reserve datasets run after the v2 freeze.
 | Date | Check | Change | Datasets already seen |
 |---|---|---|---|
 | 2026-11-02 | csv_format, spreadsheet_row_cap, rows_dropped_by_reader (19_csv_format) | new: raw-byte scan of each CSV for line endings that switch inside a file, field counts that differ from the header, repeated header lines, NUL bytes; files of exactly 1,048,575 data rows; rows the CSV reader skipped | all development datasets, CSE-CIC-IDS2018 |
+| 2026-11-02 | timestamps_out_of_range (20) | new: flows more than 400 days from the median start (corrupt capture timestamps; CSE-CIC-IDS2018: 14 protocol-0 flows dated January 1970) | all development datasets, CSE-CIC-IDS2018 |
+| 2026-11-02 | disordered_input (10) | leaves out the flows timestamps_out_of_range reports (they made it fire on two CSE-CIC-IDS2018 files) | same |
+| 2026-11-02 | icmp_missing (21) | new: protocol-0 rows and no protocol-1 row | same |
+| 2026-11-02 | tcp_flag_counts (14) | counts all TCP rows when the address family is unknown (no address columns) instead of n/a | same |
+| 2026-11-02 | timeout_splits (08), split_after_first_fin and split_syn_retries (13), file_boundaries (07) | ties on same-second timestamps broken deterministically (largest flow first, then a row hash); counts no longer vary between runs | same |
+| 2026-11-02 | all multi-row checks (flowlint.py) | rows sorted by check name | same |
