@@ -1,3 +1,4 @@
+-- scope: generic (applies to any flow extractor's output)
 -- IPv6 dropped: stock CICFlowMeter ships with readIP6=false and the Python port
 -- filters on "ip"; a dataset with no IPv6 rows at all may have lost them.
 -- A warning, not proof: the traffic may really be IPv4-only.

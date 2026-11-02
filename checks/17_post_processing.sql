@@ -1,3 +1,4 @@
+-- scope: generic (applies to any flow extractor's output)
 -- Traces of what was done to the CSV after extraction:
 -- * exact duplicate rows: not deduplicated (identical flows double-count in
 --   training and can sit on both sides of a train/test split);

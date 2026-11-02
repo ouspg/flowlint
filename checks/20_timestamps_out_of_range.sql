@@ -1,3 +1,4 @@
+-- scope: generic (applies to any flow extractor's output)
 -- Corrupt capture timestamps: a packet whose capture time is garbage (a broken
 -- pcap record, bytes read as a timestamp) gives a flow far outside the
 -- dataset's time span, and flows mixing it with good packets get durations of

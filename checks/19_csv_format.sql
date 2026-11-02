@@ -1,3 +1,4 @@
+-- scope: generic (applies to any flow extractor's output)
 -- How the CSV files were written, from their raw bytes (table csvfmt, filled by
 -- flowlint.py before the checks run; empty for Parquet):
 -- * csv_format: line endings that switch inside a file (pieces saved by

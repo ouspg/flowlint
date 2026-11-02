@@ -200,7 +200,14 @@ def lineage(cols):
         return "CICFlowMeter-V3 as released with CIC-IDS2017 (space-prefixed names)"
     if "flowid" in s:
         return "CICFlowMeter (ahlashkari) or unknown fork"
-    return "not CICFlowMeter-like"
+    if "tot_fwd_pkts" in cols and "flow_iat_mean" in cols:
+        return "Python cicflowmeter port (snake_case names)"
+    if any(c.startswith("fwdiat") for c in s) and any(c.startswith("subflowfwd") for c in s):
+        return "CICFlowMeter feature set (no Flow ID column)"
+    return NOT_CIC
+
+
+NOT_CIC = "not CICFlowMeter-like"
 
 
 def main():
@@ -228,14 +235,22 @@ def main():
         con.execute("""create or replace view z as select ts::double ts, uid, proto,
             "id.orig_h" orig_h, "id.orig_p"::bigint orig_p, "id.resp_h" resp_h, "id.resp_p"::bigint resp_p,
             duration::double duration, history, conn_state, missed_bytes::bigint missed_bytes from raw""")
+    # Checks that assume CICFlowMeter's column meanings are n/a on other extractors'
+    # output; only those marked "-- scope: generic" (the CSV, the capture) run there.
+    gated = not zeek and lineage(cols) == NOT_CIC
     for sql in sorted(checkdir.glob("*.sql")):
+        text = sql.read_text()
+        skip = gated and "-- scope: generic" not in text
         try:
             # Rows of a multi-row check by check name: UNION ALL order varies by run.
-            for row in sorted(con.execute(sql.read_text()).fetchall(), key=lambda r: r[0]):
+            for row in sorted(con.execute(text).fetchall(), key=lambda r: r[0]):
+                if skip:
+                    row = (row[0], "n/a", None, None, "lineage is not CICFlowMeter: this check assumes its column meanings")
                 results.append(dict(zip(["check", "verdict", "affected", "total", "detail"], row)))
         except duckdb.Error as e:
-            results.append({"check": sql.stem, "verdict": "error", "affected": None,
-                            "total": None, "detail": str(e).splitlines()[0][:200]})
+            results.append({"check": sql.stem, "verdict": "n/a" if skip else "error", "affected": None,
+                            "total": None, "detail": "lineage is not CICFlowMeter" if skip
+                            else str(e).splitlines()[0][:200]})
     if a.json:
         json.dump({"dataset": name, "lineage": lineage(cols), "mapped": mapped, "results": results},
                   sys.stdout, indent=1, default=str)

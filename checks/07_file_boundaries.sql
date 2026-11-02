@@ -1,3 +1,4 @@
+-- scope: generic (applies to any flow extractor's output)
 -- Per-file extraction with a first-packet tool: at each capture-file boundary,
 -- connections already open come out without a SYN and reversed (well-known
 -- source port, ephemeral destination port). Seconds where such rows spike far
