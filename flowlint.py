@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""flowlint: report known CICFlowMeter extraction artefacts in a flow dataset.
+
+    flowlint.py FILE_OR_GLOB [FILE_OR_GLOB ...] [--name NAME] [--json]
+
+Reads CSV (optionally gzipped) or Parquet with DuckDB, maps the columns of the
+CICFlowMeter lineages (original, Engelen, Huang, LSPR, CIC-IDS2017's
+space-prefixed names) onto one normalised view `f`, then runs every
+checks/*.sql against it. Each check returns rows of
+(check, verdict, affected, total, detail) with verdict fire, clean or n/a;
+a check whose columns are missing reports n/a.
+"""
+import argparse
+import json
+import pathlib
+import re
+import sys
+
+import duckdb
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+# Normalised name -> candidate source names, compared after lowercasing and
+# stripping spaces, underscores, dots and slashes.
+COLUMNS = {
+    "flow_id": ["flow id", "flowid"],
+    "src_ip": ["src addr", "src ip", "source ip", "srcip", "src_ip"],
+    "dst_ip": ["dst addr", "dst ip", "destination ip", "dstip", "dst_ip"],
+    "src_port": ["src port", "source port", "srcport", "src_port"],
+    "dst_port": ["dst port", "destination port", "dstport", "dst_port"],
+    "proto": ["ip prot", "protocol"],
+    "ts_raw": ["timestamp", "mtimestampstart"],
+    "duration_us": ["flow duration"],
+    "fwd_pkts": ["fwd pkt cnt", "total fwd packet", "total fwd packets", "tot fwd pkts"],
+    "bwd_pkts": ["bwd pkt cnt", "total bwd packets", "total backward packets", "tot bwd pkts"],
+    "syn": ["flag syn", "syn flag count", "syn flag cnt"],
+    "fin": ["flag fin", "fin flag count", "fin flag cnt"],
+    "rst": ["flag rst", "rst flag count", "rst flag cnt"],
+    "fwd_init_win": ["fwd tcp init win bytes", "fwd init win bytes", "init_win_bytes_forward", "init fwd win byts"],
+    "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts"],
+    "pkt_len_max": ["packet length max", "max packet length", "pkt len max"],
+    "pkt_len_min": ["packet length min", "min packet length", "pkt len min"],
+    "flow_iat_mean": ["iat mean", "flow iat mean"],
+    "flow_iat_max": ["iat max", "flow iat max"],
+    "flow_iat_min": ["iat min", "flow iat min"],
+    "source_file": ["source file", "source_file", "src file", "file"],
+    "flow_bytes_s": ["bytes per s", "flow bytes/s", "flow byts/s"],
+    "flow_pkts_s": ["pkt per s", "flow packets/s", "flow pkts/s"],
+    "idle_min": ["idle min"],
+    "active_max": ["active max"],
+}
+
+
+def squash(name):
+    return re.sub(r"[\s_./]", "", name.strip().lower())
+
+
+def reader(path):
+    p = str(path)
+    if p.endswith(".parquet") or "*.parquet" in p:
+        return f"read_parquet('{p}', union_by_name = true)"
+    return (f"read_csv('{p}', union_by_name = true, all_varchar = true, "
+            f"ignore_errors = true, null_padding = true)")
+
+
+def build_view(con, sources):
+    con.execute("create or replace view raw as " +
+                " union all by name ".join(f"select * from {reader(s)}" for s in sources))
+    cols = [r[0] for r in con.execute("describe raw").fetchall()]
+    by_squash = {squash(c): c for c in cols}
+    mapped = {}
+    for norm, cands in COLUMNS.items():
+        for c in cands:
+            if squash(c) in by_squash:
+                mapped[norm] = by_squash[squash(c)]
+                break
+
+    def col(norm, cast="double"):
+        if norm not in mapped:
+            return f"null::{cast} as {norm}"
+        return f'try_cast(trim("{mapped[norm]}"::varchar) as {cast}) as {norm}'
+
+    def text(norm):
+        if norm not in mapped:
+            return f"null::varchar as {norm}"
+        return f'trim("{mapped[norm]}"::varchar) as {norm}'
+
+    # Timestamps: epoch numbers in s/ms/us, or CICFlowMeter's date strings
+    # (dd/MM/yyyy hh:mm:ss a, d/M/yyyy H:mm as in CIC-IDS2017's CSVs).
+    ts = "null::double as ts"
+    if "ts_raw" in mapped:
+        t = f'trim("{mapped["ts_raw"]}"::varchar)'
+        # Day-first (Java CICFlowMeter) unless the data proves month-first
+        # (NetFlowMeter --absolute-time): a second field above 12 somewhere, none in the first.
+        first, second = con.execute(f"""select
+            count(*) filter (where try_cast(regexp_extract({t}, '^(\\d{{1,2}})/', 1) as int) > 12),
+            count(*) filter (where try_cast(regexp_extract({t}, '^\\d{{1,2}}/(\\d{{1,2}})/', 1) as int) > 12)
+            from raw""").fetchone()
+        dm = ["%m/%d/%Y", "%d/%m/%Y"] if second > 0 and first == 0 else ["%d/%m/%Y", "%m/%d/%Y"]
+        ts = f"""case
+          when try_cast({t} as double) > 1e14 then try_cast({t} as double) / 1e6
+          when try_cast({t} as double) > 1e11 then try_cast({t} as double) / 1e3
+          when try_cast({t} as double) is not null then try_cast({t} as double)
+          else epoch(coalesce(
+            try_strptime({t}, '{dm[0]} %I:%M:%S %p'),
+            try_strptime({t}, '{dm[0]} %H:%M:%S'),
+            try_strptime({t}, '{dm[0]} %H:%M'),
+            try_strptime({t}, '%Y-%m-%d %H:%M:%S')))
+        end as ts"""
+
+    con.execute(f"""create or replace view f as select
+        {text('flow_id')}, {text('src_ip')}, {text('dst_ip')},
+        {col('src_port', 'bigint')}, {col('dst_port', 'bigint')}, {col('proto', 'bigint')},
+        {text('ts_raw')}, {ts}, {col('duration_us')},
+        {col('fwd_pkts')}, {col('bwd_pkts')}, {col('syn')}, {col('fin')}, {col('rst')},
+        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')},
+        {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {text('source_file')},
+        {col('flow_bytes_s')}, {col('flow_pkts_s')}, {col('idle_min')}, {col('active_max')},
+        ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
+        from raw""")
+    return cols, mapped
+
+
+def lineage(cols):
+    s = {squash(c) for c in cols}
+    if {"uid", "history", "connstate"} <= s:
+        return "Zeek conn log"
+    if {"srcaddr", "ipprot", "fwdpktcnt"} <= s:
+        return "LycoSTand (Rosay et al., LYCOS-IDS2017)"
+    if "segmentpayloadlengthmax" in s or "fwdsegmentheaderlengthmin" in s:
+        return "Huang et al. (fix/packet-segment-lengths)"
+    if "mtimestampstart" in s:
+        return "LSPR fork (Dijk et al.)"
+    if "fwdtcpretranscount" in s or "totalconnectionflowtime" in s:
+        return "Engelen et al. lineage"
+    if any(c != c.lstrip() for c in cols) and "sourceip" in s:
+        return "CICFlowMeter-V3 as released with CIC-IDS2017 (space-prefixed names)"
+    if "flowid" in s:
+        return "CICFlowMeter (ahlashkari) or unknown fork"
+    return "not CICFlowMeter-like"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("sources", nargs="+")
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    con = duckdb.connect()
+    con.execute("set TimeZone = 'UTC'")
+    # Spill to disk rather than be killed on multi-million-row CSVs.
+    con.execute("set memory_limit = '4GB'")
+    con.execute("set preserve_insertion_order = false")
+    cols, mapped = build_view(con, a.sources)
+    name = a.name or a.sources[0]
+    results = []
+    # Zeek conn logs (as parquet or JSON) get their own checks over view z.
+    zeek = {"uid", "history", "conn_state"} <= set(cols)
+    checkdir = HERE / ("checks_zeek" if zeek else "checks")
+    if zeek:
+        con.execute("""create or replace view z as select ts::double ts, uid, proto,
+            "id.orig_h" orig_h, "id.orig_p"::bigint orig_p, "id.resp_h" resp_h, "id.resp_p"::bigint resp_p,
+            duration::double duration, history, conn_state, missed_bytes::bigint missed_bytes from raw""")
+    for sql in sorted(checkdir.glob("*.sql")):
+        try:
+            for row in con.execute(sql.read_text()).fetchall():
+                results.append(dict(zip(["check", "verdict", "affected", "total", "detail"], row)))
+        except duckdb.Error as e:
+            results.append({"check": sql.stem, "verdict": "error", "affected": None,
+                            "total": None, "detail": str(e).splitlines()[0][:200]})
+    if a.json:
+        json.dump({"dataset": name, "lineage": lineage(cols), "mapped": mapped, "results": results},
+                  sys.stdout, indent=1, default=str)
+        print()
+        return
+    print(f"dataset: {name}\nlineage: {lineage(cols)}\nmapped:  {len(mapped)}/{len(COLUMNS)} columns")
+    for r in results:
+        aff = "" if r["affected"] is None else f"{r['affected']}/{r['total']}"
+        print(f"  {r['verdict']:<6} {r['check']:<24} {aff:<20} {r['detail'] or ''}")
+
+
+if __name__ == "__main__":
+    main()

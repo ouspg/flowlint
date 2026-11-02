@@ -1,0 +1,70 @@
+# flowlint v1: frozen checks and dataset protocol
+
+flowlint reports what a flow extractor (CICFlowMeter and its forks and
+reimplementations) did to a published flow dataset, from the CSV or Parquet
+alone. This file records which checks were fixed before which datasets were
+run, so that results on the held-out datasets can be read as confirmatory.
+
+Frozen: version v1 (git tag `v1`). Checks are the SQL files in `checks/`
+(CICFlowMeter-style CSVs) and `checks_zeek/` (Zeek conn logs), run by
+`flowlint.py`; the column map and timestamp parsing in `flowlint.py` are part of
+the frozen version.
+
+## Checks (v1)
+
+| Check | Finds |
+|---|---|
+| ipv6_present | no IPv6 rows at all (stock CICFlowMeter reads IPv4 only unless enabled; Python ports filter IPv4) |
+| ipv6_zero_flags | IPv6 TCP rows with all flags and windows zero while IPv4 rows have them (IPv6 TCP header never read) |
+| ipv6_protocol_0 | IPv6 rows with protocol 0 |
+| infinite_rates | NaN/infinite rates; negative rates on rows with a nonzero duration; a negative placeholder on zero-duration rows is info |
+| offload_frames | packets longer than an Ethernet frame (capture-host segment merging) |
+| inferred_flow_timeout, timestamp_resolution | settings read from the output (info) |
+| file_boundaries | reversed SYN-less bursts on a grid: per-file extraction of a rotated capture (single bursts are info) |
+| timeout_splits | long connections cut at the flow timeout and continued without a SYN |
+| flow_id_order | Flow ID endpoint convention (lineage hint, info) |
+| disordered_input | negative durations of 1 ms or more: input not in time order (microsecond jitter is info) |
+| ipv4_frames_as_ipv6 | IPv4 frames decoded as IPv6 (MAC and IPv4 header bytes as addresses) |
+| unsupported_traffic | traffic the extractor did not decode, by class (tunnel, fragment, routing, MLD, garbage incl. ARP read as IPv4), counted in packets |
+| split_after_first_fin | connections cut at the first FIN, closing packets as separate flows |
+| split_syn_retries | retried connection attempts split off as their own flows |
+| tcp_flag_counts | SYN counter zero on most TCP rows |
+| single_packet_flows_missing | (almost) no one-packet flows: written only from two packets on |
+| first_packet_twice | a lone packet counted twice (two-packet flows at the same instant) |
+| time_and_length_units | lineage fingerprint: whole-microsecond vs float-epoch time; payload, IP or frame lengths (info) |
+| post_processing | duplicate rows, empty rows, every 5-tuple exactly once, merged source files |
+| timestamp_format | timestamp format as lineage hint; fires on a 12-hour clock without AM/PM, zone-less local time, or time since capture start |
+| z01_file_boundaries, z02_capture_loss, z03_flipped | Zeek conn logs: file starts, missed bytes, direction guesses |
+
+Verdicts: fire (a fault or data loss), info (a property to report), clean, n/a
+(the columns or data needed are missing).
+
+## Datasets
+
+**Development** (checks were written and tuned on these; results exploratory):
+CIC-IDS2017 as released (UNB GeneratedLabelledFlows), Engelen et al.'s
+corrected CIC-IDS2017 (WTMC 2021), LYCOS-IDS2017 (LycoSTand output), LSPR23,
+LSPR24, TRUSTLab (Villafranca, Tasic & Cano, 2026), a synthetic edge-case pcap
+(`synth.py`) run through several extractors, and an internal capture that is not
+released (including controls: stock CICFlowMeter with IPv6 enabled, the Python
+cicflowmeter port 0.5.0, CICFlowMeter V3.0, NetFlowMeter, input out of time
+order, per-file extraction of a rotated capture).
+
+**Held-out, run with v1** (not opened before this freeze; run once; all
+verdicts reported): CSE-CIC-IDS2018 (processed CSVs, AWS bucket
+`cse-cic-ids2018`).
+
+**Reserve, run with v2** (not opened before the v2 freeze): CIC-DDoS2019,
+CIC-IoT2023, InSDN, CRCDDoS2022 (CRC-Center/CRCDDoS2022), CIPMAIDS2023-1
+(muhamad-ali/ML-NIDS); negative controls with other extractors: NF-* NetFlow
+datasets, UNSW-NB15, TON_IoT.
+
+## Rules
+
+1. Each held-out dataset is run once per frozen version; every verdict is
+   reported, including n/a.
+2. A check added or changed after this freeze belongs to v2, recorded with its
+   date and the datasets already seen. It is exploratory on those datasets and
+   confirmatory only on reserve datasets not yet run.
+3. Fixes that change no verdict on any development dataset (crashes, parsing of
+   a new column name) may be made between versions and are listed here.
