@@ -87,7 +87,8 @@ used 1.5.3.
 
 Verdicts were compared against v1 on DuckDB 1.5.3 on CIC-IDS2017 as released,
 Engelen et al.'s CIC-IDS2017, TRUSTLab, LYCOS-IDS2017 Monday and the seven
-controls (LSPR23, LSPR24 and the synthetic pcap's outputs were not rerun), and
+controls, and on LSPR23 and LSPR24 (added 2026-11-02; the synthetic pcap's
+outputs were not rerun), and
 against the registered v1 result on the nine CSE-CIC-IDS2018 files v1 read: no
 verdict changed. Counts in split_after_first_fin, split_syn_retries and
 timeout_splits vary by a few rows between runs of either version (ties on
