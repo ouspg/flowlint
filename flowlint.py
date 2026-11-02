@@ -169,7 +169,8 @@ def build_view(con, sources):
             try_strptime({t}, '{dm[0]} %H:%M:%S'),
             try_strptime({t}, '{dm[0]} %H:%M'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S'),
-            try_strptime({t}, '%Y-%m-%d %H:%M:%S.%g')))
+            try_strptime({t}, '%Y-%m-%d %H:%M:%S.%g'),
+            try_strptime({t}, '%Y-%m-%d %H:%M:%S.%f')))
         end as ts"""
 
     con.execute(f"""create or replace view f as select

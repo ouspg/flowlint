@@ -39,7 +39,7 @@ select 'timestamp_format',
        null, n,
        case when (select n from iso) > 0.5 * (select count(*) from t)
               then case when (select zoned from iso) = 0
-                        then 'yyyy-MM-dd HH:mm:ss without a time zone (Python cicflowmeter port: local time of the extracting machine)'
+                        then 'yyyy-MM-dd HH:mm:ss without a time zone (local time of the extracting machine: Python cicflowmeter port, or the unpatched Engelen/Huang command-line tool)'
                         else 'ISO dates with a time zone' end
             when n = 0 then 'no parseable Timestamp values'
             when nums = n and maxnum < 1e9 then printf('numbers from %.0f to %.0f: time since the capture started, not dates (NetFlowMeter default?); the date is lost', minnum, maxnum)
