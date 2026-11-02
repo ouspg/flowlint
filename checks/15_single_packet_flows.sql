@@ -23,8 +23,10 @@ select 'single_packet_flows_missing',
               case when one < 0.001 * n and n >= 10000 then ': flows of a single packet (unanswered SYNs, lone datagrams) are (almost) not in the data; real traffic has many' else '' end)
 from s
 union all
+-- The 10,000-row minimum is for single_packet_flows_missing (rare flows need
+-- volume); first_packet_twice has its own (100 two-packet one-way flows).
 select 'first_packet_twice',
-       case when n < 10000 or two_iat < 100 then 'n/a'
+       case when two_iat < 100 then 'n/a'
             when one < 0.001 * n and two0 > 0.5 * two_iat then 'fire' else 'clean' end,
        two0, two,
        printf('%d of %d two-packet one-way flows have both packets at the same instant (a lone packet counted twice looks like this)', two0, two)
