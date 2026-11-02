@@ -108,3 +108,5 @@ confirmatory only on reserve datasets run after the v2 freeze.
 | 2026-11-02 | tcp_flag_counts (14) | counts all TCP rows when the address family is unknown (no address columns) instead of n/a | same |
 | 2026-11-02 | timeout_splits (08), split_after_first_fin and split_syn_retries (13), file_boundaries (07) | ties on same-second timestamps broken deterministically (largest flow first, then a row hash); counts no longer vary between runs | same |
 | 2026-11-02 | all multi-row checks (flowlint.py) | rows sorted by check name | same |
+| 2026-11-02 | ipv6_milliseconds (22) | new: IPv6 durations ~1000x shorter than IPv4, or raw start times three digits shorter (stock IPv6 path in milliseconds) | all development datasets, CSE-CIC-IDS2018; controls: stock with IPv6 on (fires), fixed branch (clean) |
+| 2026-11-02 | ipv6_udp_header_length (23) | new: IPv6 UDP header bytes per packet differ from IPv4 UDP (stock IPv6 path reads the TCP header's length); adds the Fwd Header Length column to the map | same |

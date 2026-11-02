@@ -42,6 +42,7 @@ COLUMNS = {
     "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts"],
     "pkt_len_max": ["packet length max", "max packet length", "pkt len max"],
     "pkt_len_min": ["packet length min", "min packet length", "pkt len min"],
+    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes"],
     "flow_iat_mean": ["iat mean", "flow iat mean"],
     "flow_iat_max": ["iat max", "flow iat max"],
     "flow_iat_min": ["iat min", "flow iat min"],
@@ -175,7 +176,7 @@ def build_view(con, sources):
         {col('src_port', 'bigint')}, {col('dst_port', 'bigint')}, {col('proto', 'bigint')},
         {text('ts_raw')}, {ts}, {col('duration_us')},
         {col('fwd_pkts')}, {col('bwd_pkts')}, {col('syn')}, {col('fin')}, {col('rst')},
-        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')},
+        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')},
         {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {text('source_file')},
         {col('flow_bytes_s')}, {col('flow_pkts_s')}, {col('idle_min')}, {col('active_max')},
         ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
