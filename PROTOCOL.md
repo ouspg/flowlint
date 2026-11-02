@@ -68,3 +68,27 @@ datasets, UNSW-NB15, TON_IoT.
    confirmatory only on reserve datasets not yet run.
 3. Fixes that change no verdict on any development dataset (crashes, parsing of
    a new column name) may be made between versions and are listed here.
+
+## Fixes under rule 3
+
+**v1.0.1** (2026-11-02). v1 did not pin a DuckDB version; the registered run
+used 1.5.3.
+
+- CSV reading with `strict_mode = false`. CSE-CIC-IDS2018's
+  Thuesday-20-02-2018 file mixes line endings (CRLF on its first 577,787 lines,
+  LF after), which the strict parser rejects; v1 reported the file missing.
+- DuckDB pinned to 2.0.0. In 1.5.3 to 1.5.6, `try_strptime` reads past the end
+  of an input shorter than its format (duckdb#26217), as with CIC-IDS2017's
+  seconds-less timestamps; v1 crashed intermittently on that dataset.
+- `set disabled_optimizers = 'statistics_propagation'`. DuckDB 2.0.0 fails to
+  bind `split_part(...) = constant` on a column that is NULL in every row
+  (duckdb#26813, fixed after 2.0.0), which broke two checks on datasets without
+  IP columns. To be dropped on a DuckDB release with the fix.
+
+Verdicts were compared against v1 on DuckDB 1.5.3 on CIC-IDS2017 as released,
+Engelen et al.'s CIC-IDS2017, TRUSTLab, LYCOS-IDS2017 Monday and the seven
+controls (LSPR23, LSPR24 and the synthetic pcap's outputs were not rerun), and
+against the registered v1 result on the nine CSE-CIC-IDS2018 files v1 read: no
+verdict changed. Counts in split_after_first_fin, split_syn_retries and
+timeout_splits vary by a few rows between runs of either version (ties on
+second-resolution timestamps), as does the order of multi-row output.

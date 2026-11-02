@@ -60,7 +60,7 @@ def reader(path):
     if p.endswith(".parquet") or "*.parquet" in p:
         return f"read_parquet('{p}', union_by_name = true)"
     return (f"read_csv('{p}', union_by_name = true, all_varchar = true, "
-            f"ignore_errors = true, null_padding = true)")
+            f"ignore_errors = true, null_padding = true, strict_mode = false)")
 
 
 def build_view(con, sources):
@@ -151,6 +151,9 @@ def main():
     # Spill to disk rather than be killed on multi-million-row CSVs.
     con.execute("set memory_limit = '4GB'")
     con.execute("set preserve_insertion_order = false")
+    # DuckDB 2.0.0 fails to bind split_part(...) = constant on an all-NULL column
+    # (duckdb#26813, fixed after 2.0.0); drop once on a release with the fix.
+    con.execute("set disabled_optimizers = 'statistics_propagation'")
     cols, mapped = build_view(con, a.sources)
     name = a.name or a.sources[0]
     results = []
