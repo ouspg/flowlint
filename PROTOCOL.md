@@ -92,3 +92,13 @@ against the registered v1 result on the nine CSE-CIC-IDS2018 files v1 read: no
 verdict changed. Counts in split_after_first_fin, split_syn_retries and
 timeout_splits vary by a few rows between runs of either version (ties on
 second-resolution timestamps), as does the order of multi-row output.
+
+## v2 (in progress; rule 2)
+
+Checks added or changed after v1, with the date and the datasets already seen
+when they were written. They are exploratory on those datasets and
+confirmatory only on reserve datasets run after the v2 freeze.
+
+| Date | Check | Change | Datasets already seen |
+|---|---|---|---|
+| 2026-11-02 | csv_format, spreadsheet_row_cap, rows_dropped_by_reader (19_csv_format) | new: raw-byte scan of each CSV for line endings that switch inside a file, field counts that differ from the header, repeated header lines, NUL bytes; files of exactly 1,048,575 data rows; rows the CSV reader skipped | all development datasets, CSE-CIC-IDS2018 |

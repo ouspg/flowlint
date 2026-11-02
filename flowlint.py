@@ -11,6 +11,8 @@ checks/*.sql against it. Each check returns rows of
 a check whose columns are missing reports n/a.
 """
 import argparse
+import glob
+import gzip
 import json
 import pathlib
 import re
@@ -61,6 +63,66 @@ def reader(path):
         return f"read_parquet('{p}', union_by_name = true)"
     return (f"read_csv('{p}', union_by_name = true, all_varchar = true, "
             f"ignore_errors = true, null_padding = true, strict_mode = false)")
+
+
+EXCEL_MAX_ROWS = 1048576  # header included
+
+
+def csv_files(sources):
+    for s in sources:
+        p = pathlib.Path(s)
+        pats = [str(p / "*")] if p.is_dir() else [s]
+        for f in sorted(f for pat in pats for f in glob.glob(pat)):
+            if re.search(r"\.csv(\.gz)?$", f, re.I) or not re.search(r"\.\w+$", f):
+                yield f
+
+
+def scan_csv(path):
+    """Line endings, field counts and repeated headers from the raw bytes, which
+    a tolerant CSV reader normalises or silently skips."""
+    opener = gzip.open if path.endswith(".gz") else open
+    st = dict(file=path, lines=0, crlf=0, lf=0, unterminated=0, switches=0, first_switch=None,
+              bad_fields=0, first_bad=None, header_repeats=0, blank=0, bom=False, nul=False, fields=0)
+    prev = header = None
+    n = 0
+    with opener(path, "rb") as fh:
+        for n, line in enumerate(fh, 1):
+            if n == 1:
+                st["bom"] = line.startswith(b"\xef\xbb\xbf")
+                header = line.rstrip(b"\r\n")
+                st["fields"] = header.count(b",") + 1
+                quoted = b'"' in header
+            end = "crlf" if line.endswith(b"\r\n") else "lf" if line.endswith(b"\n") else "unterminated"
+            st[end] += 1
+            if prev and end != prev and end != "unterminated":
+                st["switches"] += 1
+                st["first_switch"] = st["first_switch"] or n
+            prev = end
+            body = line.rstrip(b"\r\n")
+            if b"\0" in body:
+                st["nul"] = True
+            if n == 1:
+                continue
+            if not body:
+                st["blank"] += 1
+            elif body == header:
+                st["header_repeats"] += 1
+            elif not quoted and b'"' not in body and body.count(b",") + 1 != st["fields"]:
+                st["bad_fields"] += 1
+                st["first_bad"] = st["first_bad"] or n
+        st["lines"] = n if prev else 0
+    return st
+
+
+def csv_format(con, sources):
+    """Table csvfmt: one row per CSV file from scan_csv; empty for Parquet."""
+    rows = [scan_csv(f) for f in csv_files(sources)]
+    con.execute("""create or replace table csvfmt (file varchar, lines bigint, crlf bigint,
+        lf bigint, unterminated bigint, switches bigint, first_switch bigint, bad_fields bigint,
+        first_bad bigint, header_repeats bigint, blank bigint, bom boolean, nul boolean, fields bigint)""")
+    for r in rows:
+        con.execute("insert into csvfmt values (" + ", ".join("?" * 14) + ")", list(r.values()))
+    con.execute(f"create or replace macro excel_max_rows() as {EXCEL_MAX_ROWS}")
 
 
 def build_view(con, sources):
@@ -155,6 +217,7 @@ def main():
     # (duckdb#26813, fixed after 2.0.0); drop once on a release with the fix.
     con.execute("set disabled_optimizers = 'statistics_propagation'")
     cols, mapped = build_view(con, a.sources)
+    csv_format(con, a.sources)
     name = a.name or a.sources[0]
     results = []
     # Zeek conn logs (as parquet or JSON) get their own checks over view z.
