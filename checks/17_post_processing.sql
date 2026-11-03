@@ -13,7 +13,13 @@ with k as (
   from f where src_ip is not null),
 -- Duplicates by row hash (64-bit; a collision would only undercount), among
 -- rows that are not empty; empty rows (CIC-IDS2017: 288,602) are counted apart.
-e as (select count(*) filter (where src_ip is null and ts is null and fwd_pkts is null) empty from f),
+-- Without any address, timestamp or packet-count column (another extractor's
+-- feature set, CIC-IoT2023), an empty row is one whose every field is blank;
+-- v2 counted every row there as empty (v2.0.1, rule 3).
+e as (select case when (select count(src_ip) + count(ts) + count(fwd_pkts) from f) > 0
+                  then (select count(*) filter (where src_ip is null and ts is null and fwd_pkts is null) from f)
+                  else (select count(*) filter (where coalesce(concat_ws('', *columns(*)), '') = '') from raw)
+             end empty),
 d as (select count(*) - count(distinct hash(r)) - greatest((select empty from e) - 1, 0) dups from raw r)
 select 'post_processing',
        case when (select count(*) from raw) = 0 then 'n/a'
