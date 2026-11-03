@@ -44,6 +44,7 @@ ap.add_argument("sources", nargs="+")
 ap.add_argument("--label-col", default="auto")
 ap.add_argument("--ref-label", default=None, help="label the others are compared with (default BENIGN/other/normal, else the largest)")
 ap.add_argument("--label-from-file", default=None)
+ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
 ap.add_argument("--rt-list", default=None)
 ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (LS26: all_rt_ips)")
 ap.add_argument("--firru", default=None, help="directory holding the firru package (for --rt-list)")
@@ -54,10 +55,16 @@ import flowlint  # noqa: E402
 con = duckdb.connect()
 con.execute("set TimeZone = 'UTC'; set memory_limit = '8GB'; set preserve_insertion_order = false")
 con.execute("set disabled_optimizers = 'statistics_propagation'")
-if a.label_from_file:
-    # the file name is only available with filename = true; rebuild raw with it
+# Extra read_csv options: the file name (only available with filename = true), and
+# an encoding for files that are not UTF-8 (CIC-IDS2017 writes its web-attack labels
+# in Windows-1252; read as UTF-8 those 2,180 rows are dropped as errors).
+extra = (", filename = true" if a.label_from_file else "") + \
+        (f", encoding = '{a.encoding}'" if a.encoding else "")
+if extra:
+    if a.encoding:
+        con.execute("install encodings; load encodings")
     orig = flowlint.reader
-    flowlint.reader = lambda p: orig(p)[:-1] + ", filename = true)" if not str(p).endswith(".parquet") else orig(p)
+    flowlint.reader = lambda p: orig(p)[:-1] + extra + ")" if not str(p).endswith(".parquet") else orig(p)
 cols, mapped = flowlint.build_view(con, a.sources)
 
 if a.rt_list:
@@ -88,6 +95,11 @@ rh = "hash(*columns(* exclude (filename)))" if a.label_from_file else "hash(r0)"
 lab = "null::varchar" if a.rt_list else label
 body = body[:i] + f", {lab} as label, {rh} as rh, row_number() over () as rid from raw r0" + body[i + len("from raw"):]
 con.execute("create table t as " + body)
+# Empty rows (CIC-IDS2017: 288,602) are not flows: post_processing counts them apart,
+# and here they would all be duplicates of each other.
+# Without any of those columns (another extractor's feature set) nothing is deleted.
+con.execute("""delete from t where src_ip is null and ts is null and fwd_pkts is null
+               and (select count(src_ip) + count(ts) + count(fwd_pkts) from t) > 0""")
 if a.rt_list:
     ips = [r[0] for r in con.execute("select distinct src_ip from t union select distinct dst_ip from t").fetchall()
            if r[0] is not None]
@@ -140,6 +152,12 @@ print(f"rows {n:,}; labels {len(labels)}: " + ", ".join(f"{l} {c:,}" for l, c in
 names = [l for l, _ in labels]
 ref = a.ref_label or next((l for l in names if l.strip().lower() in ("benign", "other", "normal")), names[0])
 print(f"reference label for risk ratio and difference: {ref}")
+# K2: do all-zero TCP flags and windows stand in for IPv6 once addresses are dropped?
+z, z6 = con.execute("""select count(*), count(*) filter (where v6) from t
+    where proto = 6 and syn is not null and coalesce(syn, 0) + coalesce(fin, 0) + coalesce(rst, 0) = 0
+      and coalesce(fwd_init_win, 0) <= 0 and coalesce(bwd_init_win, 0) <= 0""").fetchone()
+print(f"TCP rows with all flags and windows zero: {z:,}, of them IPv6 {z6:,}"
+      + (f" ({100 * z6 / z:.1f}%)" if z else ""))
 
 
 def h(ps):
