@@ -126,6 +126,57 @@ def csv_format(con, sources):
     con.execute(f"create or replace macro excel_max_rows() as {EXCEL_MAX_ROWS}")
 
 
+# Columns every Java CICFlowMeter line writes as integers, and columns it writes as
+# doubles (Double.toString: E notation from 1e7 up, 2.9999E7; NetFlowMeter and
+# spreadsheets write 29999000; only Python writes a whole number as 29999000.0).
+JAVA_INTS = ["src_port", "dst_port", "proto", "duration_us", "fwd_pkts", "bwd_pkts",
+             "syn", "fin", "rst", "fwd_init_win", "bwd_init_win"]
+JAVA_DOUBLES = ["flow_bytes_s", "flow_pkts_s", "flow_iat_mean", "flow_iat_max", "flow_iat_min"]
+INDEX_NAME = r"^(unnamed: ?\d+|index|column0+|)$"
+
+
+def sql_str(s):
+    return "null::varchar" if s is None else "'" + s.replace("'", "''") + "'"
+
+
+def post_tools(con, sources, cols, mapped):
+    """Tables for traces of re-saving tools, from the raw text (empty for Parquet):
+    pidx, per file, the values of a first column that looks like a saved pandas
+    index; numfmt, per mapped column, integers written as x.0, and doubles of 1e7 or
+    more by notation: Java's E (2.9999E7), Python's whole numbers (29999000.0), plain
+    digits (29999000: NetFlowMeter, a spreadsheet), other decimals (29999000.5:
+    Python or .NET, can't say); smaller doubles look the same from every writer."""
+    con.execute("create or replace table pidx (file varchar, n bigint, ints bigint, lo bigint, hi bigint, nd bigint)")
+    con.execute("""create or replace table numfmt (col varchar, kind varchar, n bigint, dotzero bigint,
+        big bigint, big_e bigint, big_py bigint, big_plain bigint, big_frac bigint)""")
+    files = list(csv_files(sources))
+    first = cols[0] if files and re.match(INDEX_NAME, cols[0].strip().lower()) else None
+    con.execute(f"create or replace macro index_column() as {sql_str(first)}")
+    if not files:
+        return
+    if first is not None:
+        v = f'try_cast(trim("{first}"::varchar) as bigint)'
+        for fn in files:
+            con.execute(f"""insert into pidx select ?, count(*), count({v}), min({v}), max({v}), count(distinct {v})
+                            from {reader(fn)}""", [fn])
+    parts = []
+    for kind, names in (("int", JAVA_INTS), ("double", JAVA_DOUBLES)):
+        for norm in names:
+            if norm in mapped:
+                t = f'trim("{mapped[norm]}"::varchar)'
+                big = f"abs(try_cast({t} as double)) >= 1e7 and isfinite(try_cast({t} as double))"
+                parts.append(f"""select {sql_str(mapped[norm].strip())}, '{kind}', count({t}),
+                    count(*) filter (where regexp_matches({t}, '^-?[0-9]+\\.0+$')),
+                    count(*) filter (where {big}),
+                    count(*) filter (where {big} and regexp_matches({t}, '[eE]')),
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+\\.0+$')),
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+$')),
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+\\.[0-9]*[1-9][0-9]*$'))
+                    from raw""")
+    if parts:
+        con.execute("insert into numfmt " + " union all ".join(parts))
+
+
 def build_view(con, sources):
     con.execute("create or replace view raw as " +
                 " union all by name ".join(f"select * from {reader(s)}" for s in sources))
@@ -228,6 +279,8 @@ def main():
     con.execute("set disabled_optimizers = 'statistics_propagation'")
     cols, mapped = build_view(con, a.sources)
     csv_format(con, a.sources)
+    con.execute(f"create or replace macro lineage_name() as {sql_str(lineage(cols))}")
+    post_tools(con, a.sources, cols, mapped)
     name = a.name or a.sources[0]
     results = []
     # Zeek conn logs (as parquet or JSON) get their own checks over view z.

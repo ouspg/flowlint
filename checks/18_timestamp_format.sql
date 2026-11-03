@@ -13,6 +13,11 @@
 -- * yyyy-MM-dd HH:mm:ss without a zone: the Python cicflowmeter port, in the local
 --   time of the machine that ran it (16:30 for 13:30Z when run at UTC+3), so the
 --   UTC position of every flow depends on where it was extracted.
+-- Dates without seconds on a 24-hour clock: a spreadsheet's re-save (InSDN
+-- 12/1/2020 1:14, CRCDDoS2022 6/3/2021 11:10); no extractor writes them.
+-- When the file shows a re-save (a saved pandas index, integers as floats), the
+-- format may be the re-saving tool's: CIC-DDoS2019's zone-less microsecond
+-- timestamps are pandas', over CICFlowMeter V3 output.
 with t as (select ts_raw r from f where ts_raw is not null and ts_raw <> ''),
 p as (select r,
         try_cast(nullif(regexp_extract(r, '^(\d{1,2})/(\d{1,2})/\d{4}', 1), '') as int) a,
@@ -49,7 +54,15 @@ select 'timestamp_format',
             when nosecs > 0.5 * n and h13 = 0 then 'd/M/yyyy H:mm, no seconds, no AM/PM, no hour above 12: 12-hour clock with AM/PM dropped (CIC-IDS2017 as released)'
             when nosecs <= 0.5 * n and h13 = 0
               then 'dd/MM/yyyy hh:mm:ss, no AM/PM, no hour above 12: 12-hour clock without AM/PM (CICFlowMeter V3), or data from mornings only'
+            when nosecs > 0.5 * n and b13 > 0
+              then 'M/d/yyyy H:mm, no seconds, 24 h: re-saved by a spreadsheet (US date order), seconds lost'
+            when nosecs > 0.5 * n
+              then 'd/M/yyyy H:mm or M/d/yyyy H:mm, no seconds, 24 h: re-saved by a spreadsheet, seconds lost'
             when b13 > 0 and h13 > 0 then 'MM/dd/yyyy HH:mm:ss, 24 h (NetFlowMeter --absolute-time)'
             when a13 > 0 and h13 > 0 then 'dd/MM/yyyy HH:mm:ss, 24 h'
             else 'date strings, order and clock unclear' end
+       || case when index_column() is not null
+                    or exists (select 1 from numfmt where kind = 'int' and n > 0 and dotzero > 0.5 * n)
+               then '; the file was re-saved (post_processing_tools), so this may be the re-saving tool''s format, not the extractor''s'
+               else '' end
 from s;
