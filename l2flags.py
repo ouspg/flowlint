@@ -1,0 +1,227 @@
+"""Level 2: extractor artifacts per row, against the label (aggregates only).
+
+    l2flags.py FLOWLINT_DIR SOURCE... [--label-col auto|NAME|none]
+                                      [--label-from-file REGEX]
+                                      [--rt-list FILE --rt-key KEY --firru DIR]
+
+Builds flowlint's view f (FLOWLINT_DIR: the frozen version to use), then flags each
+row the way the aggregate checks count it:
+
+  appendix       TCP, <= 4 packets, not the first flow on its undirected 5-tuple, and
+                 no SYN (any SYN count where the counter is broken) - split_after_first_fin
+  continuation   TCP, the previous flow on the 5-tuple ran the full flow timeout and this
+                 one starts within 2 s of it, no SYN (timing alone where broken) - timeout_splits
+  zero_dur_rate  duration 0 and a NaN or infinite rate - infinite_rates
+  duplicate      an exact duplicate of an earlier row - post_processing
+  proto0         protocol 0 - icmp_missing, unsupported_traffic
+  offload        a packet longer than an Ethernet frame (1,514 bytes) - offload_frames
+  v6_zero_flags  IPv6 TCP with all flags and windows zero - ipv6_zero_flags
+
+Label: the dataset's Label column (auto: a column whose name is "label" in any case
+or spacing), the first group of REGEX on the file name, or with --rt-list "red team"
+when either endpoint is in the list (one address or CIDR per line; the list is never
+printed) and "other" otherwise. Without a label every row is "all", which checks the
+flag totals against the aggregate checks.
+
+Prints, per flag: rows flagged; mutual information between flag and label with both
+uncertainty coefficients, U(flag|label) = MI/H(flag) and U(label|flag) = MI/H(label);
+per label: rows, flagged, share, share of the flagged rows vs of all rows, and against
+the reference label the risk ratio (95% CI, log method) and risk difference (95% CI,
+Newcombe's hybrid score); labels under 1,000 rows get no ratio or difference; and
+the minute-of-hour profile. Nothing row- or host-level.
+"""
+import argparse
+import ipaddress
+import math
+import re
+import sys
+
+import duckdb
+
+ap = argparse.ArgumentParser()
+ap.add_argument("flowlint_dir")
+ap.add_argument("sources", nargs="+")
+ap.add_argument("--label-col", default="auto")
+ap.add_argument("--ref-label", default=None, help="label the others are compared with (default BENIGN/other/normal, else the largest)")
+ap.add_argument("--label-from-file", default=None)
+ap.add_argument("--rt-list", default=None)
+ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (LS26: all_rt_ips)")
+ap.add_argument("--firru", default=None, help="directory holding the firru package (for --rt-list)")
+a = ap.parse_args()
+sys.path.insert(0, a.flowlint_dir)
+import flowlint  # noqa: E402
+
+con = duckdb.connect()
+con.execute("set TimeZone = 'UTC'; set memory_limit = '8GB'; set preserve_insertion_order = false")
+con.execute("set disabled_optimizers = 'statistics_propagation'")
+if a.label_from_file:
+    # the file name is only available with filename = true; rebuild raw with it
+    orig = flowlint.reader
+    flowlint.reader = lambda p: orig(p)[:-1] + ", filename = true)" if not str(p).endswith(".parquet") else orig(p)
+cols, mapped = flowlint.build_view(con, a.sources)
+
+if a.rt_list:
+    # firru's loader (any of the shapes exercises publish; all_rt_ips for LS26) and
+    # prefix trees; looked up once per distinct address. Only counts are printed.
+    if a.firru:
+        sys.path.insert(0, a.firru)
+    from firru.iptrees import ip_in_trees, load_trees
+    pyt4, pyt6 = load_trees(a.rt_list, key=a.rt_key)
+    label = "case when rs or rd then 'red team' else 'other' end"
+elif a.label_from_file:
+    label = "regexp_extract(filename, '" + a.label_from_file.replace("'", "''") + "', 1)"
+else:
+    lc = None
+    if a.label_col == "auto":
+        lc = next((c for c in cols if c.strip().lower() == "label"), None)
+    elif a.label_col != "none":
+        lc = a.label_col
+    label = f'trim("{lc}"::varchar)' if lc else "'all'"
+
+# f with the label, a row id and the raw row hash: the view's own select over raw.
+fsql = con.execute("select sql from duckdb_views() where view_name = 'f'").fetchone()[0]
+body = fsql[fsql.lower().index(" as select ") + 4:].rstrip().rstrip(";")
+i = body.lower().rindex("from raw")
+# The red-team label needs f's address columns, so it is set after; the row hash
+# leaves out the file name added for --label-from-file (duplicates across files).
+rh = "hash(*columns(* exclude (filename)))" if a.label_from_file else "hash(r0)"
+lab = "null::varchar" if a.rt_list else label
+body = body[:i] + f", {lab} as label, {rh} as rh, row_number() over () as rid from raw r0" + body[i + len("from raw"):]
+con.execute("create table t as " + body)
+if a.rt_list:
+    ips = [r[0] for r in con.execute("select distinct src_ip from t union select distinct dst_ip from t").fetchall()
+           if r[0] is not None]
+    con.execute("create table rt (ip varchar, rt boolean)")
+    con.executemany("insert into rt values (?, ?)", [(ip, ip_in_trees(ip.strip(), pyt4, pyt6)) for ip in ips])
+    con.execute(f"""update t set label = {label} from
+        (select t2.rid, coalesce(s.rt, false) rs, coalesce(d.rt, false) rd from t t2
+         left join rt s on s.ip = t2.src_ip left join rt d on d.ip = t2.dst_ip) x where x.rid = t.rid""")
+
+con.execute("""create table tcp as select (count(syn) = 0 or avg((syn = 0)::int) > 0.5) broken,
+                                         max(duration_us) / 1e6 cap from t where proto = 6""")
+con.execute("""create table fl as
+with b as (
+  select *, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
+         least(src_ip || '#' || src_port, dst_ip || '#' || dst_port) || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k
+  from t),
+w as (
+  select *,
+    case when proto = 6 and src_ip is not null then
+      row_number() over (partition by k, proto = 6 order by ts, pkts desc, duration_us desc, rh) end rn,
+    case when proto = 6 and ts is not null then
+      lag(duration_us) over (partition by k, proto = 6 order by ts, duration_us desc, rh) end pdur,
+    case when proto = 6 and ts is not null then
+      lag(ts) over (partition by k, proto = 6 order by ts, duration_us desc, rh) end pts,
+    row_number() over (partition by rh order by rid) dn
+  from b)
+select label, ts, proto,
+  coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
+           and ((select broken from tcp) or syn = 0), false) appendix,
+  coalesce(proto = 6 and (select cap from tcp) >= 10 and src_ip is not null
+           and pdur / 1e6 >= 0.98 * (select cap from tcp)
+           and ts - pts between (select cap from tcp) - 2 and (select cap from tcp) + 2
+           and ((select broken from tcp) or syn = 0), false) continuation,
+  coalesce(duration_us = 0 and (isnan(flow_bytes_s) or isnan(flow_pkts_s) or isinf(flow_bytes_s) or isinf(flow_pkts_s)), false) zero_dur_rate,
+  dn > 1 duplicate,
+  coalesce(proto = 0, false) proto0,
+  coalesce(pkt_len_max > 1514, false) offload,
+  coalesce(v6 and proto = 6 and coalesce(syn, 0) + coalesce(fin, 0) + coalesce(rst, 0) = 0
+           and coalesce(fwd_init_win, 0) <= 0 and coalesce(bwd_init_win, 0) <= 0 and syn is not null, false) v6_zero_flags
+from w""")
+
+FLAGS = ["appendix", "continuation", "zero_dur_rate", "duplicate", "proto0", "offload", "v6_zero_flags"]
+# TCP-only artifacts are counted over each label's TCP rows, so that a label without
+# TCP (a UDP flood) does not come out at 0% merely for having no TCP.
+SCOPE = {"appendix": "proto = 6", "continuation": "proto = 6", "v6_zero_flags": "proto = 6"}
+n = con.execute("select count(*) from fl").fetchone()[0]
+labels = con.execute("select coalesce(label, '(none)'), count(*) from fl group by 1 order by 2 desc").fetchall()
+print(f"rows {n:,}; labels {len(labels)}: " + ", ".join(f"{l} {c:,}" for l, c in labels[:12])
+      + (" ..." if len(labels) > 12 else ""))
+names = [l for l, _ in labels]
+ref = a.ref_label or next((l for l in names if l.strip().lower() in ("benign", "other", "normal")), names[0])
+print(f"reference label for risk ratio and difference: {ref}")
+
+
+def h(ps):
+    return -sum(p * math.log2(p) for p in ps if p > 0)
+
+
+def wilson(k, m, z=1.96):
+    if m == 0:
+        return float("nan"), float("nan")
+    p = k / m
+    c = (p + z * z / (2 * m)) / (1 + z * z / m)
+    d = z * math.sqrt(p * (1 - p) / m + z * z / (4 * m * m)) / (1 + z * z / m)
+    return c - d, c + d
+
+
+def compare(k1, n1, k0, n0):
+    """Flagged share k1/n1 against k0/n0: risk ratio (log-method 95% CI, Haldane-Anscombe
+    +0.5 on all four cells only when a cell is zero; +inf when only the comparison share
+    is 0, 1 when both are), risk difference in points (Newcombe's hybrid score 95% CI),
+    and rule 1 "clearly differs": ratio >= 2 or <= 0.5 and |difference| >= 1 point."""
+    p1, p0 = k1 / n1, k0 / n0
+    if p0 > 0:
+        rr = p1 / p0
+    else:
+        rr = math.inf if p1 > 0 else 1.0
+    a_, b_, c_, d_ = k1, n1 - k1, k0, n0 - k0
+    if min(a_, b_, c_, d_) == 0:
+        a_, b_, c_, d_ = a_ + 0.5, b_ + 0.5, c_ + 0.5, d_ + 0.5
+    g = (a_ / (a_ + b_)) / (c_ / (c_ + d_))
+    se = math.sqrt(1 / a_ - 1 / (a_ + b_) + 1 / c_ - 1 / (c_ + d_))
+    l1, u1 = wilson(k1, n1)
+    l0, u0 = wilson(k0, n0)
+    d = p1 - p0
+    lo = d - math.sqrt((p1 - l1) ** 2 + (u0 - p0) ** 2)
+    hi = d + math.sqrt((u1 - p1) ** 2 + (p0 - l0) ** 2)
+    material = (rr >= 2 or rr <= 0.5) and abs(d) >= 0.01
+    rrs = "inf" if rr == math.inf else f"{rr:.2f}"
+    return (f"{rrs} [{g * math.exp(-1.96 * se):.2f}, {g * math.exp(1.96 * se):.2f}], "
+            f"{100 * d:+.2f} [{100 * lo:+.2f}, {100 * hi:+.2f}]" + ("  CLEARLY DIFFERS" if material else ""))
+
+
+for fg in FLAGS:
+    scope = SCOPE.get(fg, "true")
+    rows = con.execute(f"""select coalesce(label, '(none)') l, count(*) n, count(*) filter (where {fg}) k
+                           from fl where {scope} group by 1 order by n desc""").fetchall()
+    if not rows:
+        print(f"\n{fg}: no rows in scope ({scope})")
+        continue
+    n = sum(r[1] for r in rows)
+    tot = sum(r[2] for r in rows)
+    # Mutual information between flag and label, and both uncertainty coefficients:
+    # U(flag|label) = MI/H(flag), how far the label decides whether a row is an artifact
+    # (robust for rare flags); U(label|flag) = MI/H(label), what the flag tells about the label.
+    h_flag, h_lab = h([tot / n, 1 - tot / n]), h([nl / n for _, nl, _ in rows])
+    h_flag_given = sum(nl / n * h([kl / nl, 1 - kl / nl]) for _, nl, kl in rows if nl)
+    mi = h_flag - h_flag_given
+    mi = mi if mi > 0 else 0.0  # float rounding can leave -0 or a tiny negative
+    # A flag that never fires (or a single label) has zero entropy: the coefficients
+    # are undefined and reported as n/a, not 0 (nothing was tested).
+    uf = f"{mi / h_flag:.3f}" if h_flag else "n/a (flag absent)"
+    ul = f"{mi / h_lab:.3f}" if h_lab and h_flag else "n/a"
+    print(f"\n{fg}{' (over TCP rows)' if fg in SCOPE else ''}: {tot:,} of {n:,} rows ({100 * tot / n:.2f}%); MI {mi:.4f} bits, "
+          f"U(flag|label) {uf}, U(label|flag) {ul}")
+    r0 = next(((nl, kl) for l, nl, kl in rows if l == ref), None)
+    print(f"  {'label':<30} {'rows':>11} {'flagged':>9} {'share':>7} {'of flagged':>10} {'of all':>7}"
+          f"  {'vs ' + ref[:12] + ': RR, RD (points)':>44}  {'vs rest: RR, RD (points)':>44}")
+    for l, nl, kl in rows[:15]:
+        mix = f"{100 * kl / tot:9.1f}%" if tot else f"{'-':>10}"
+        vs_ref = compare(kl, nl, r0[1], r0[0]) if r0 and l != ref and nl >= 1000 else ""
+        vs_rest = compare(kl, nl, tot - kl, n - nl) if nl >= 1000 and n - nl > 0 else ""
+        print(f"  {l[:30]:<30} {nl:>11,} {kl:>9,} {100 * kl / nl:6.2f}% {mix} {100 * nl / n:6.1f}%"
+              f"  {vs_ref:>44}  {vs_rest:>44}")
+    # Attack concentration: P(attack | flagged) vs P(attack | unflagged), attack =
+    # every label other than the reference.
+    att_f = sum(kl for l, _, kl in rows if l != ref)
+    att_u = sum(nl - kl for l, nl, kl in rows if l != ref)
+    if tot and n - tot:
+        print(f"  not-{ref[:12]} among flagged {100 * att_f / tot:.1f}%, among unflagged {100 * att_u / (n - tot):.1f}%")
+    # Do flagged rows cluster at the full hour (hourly capture files)? Minutes 59, 0
+    # and 1 hold 5% of an hour; compare flagged rows with all rows.
+    edge = con.execute(f"""select avg((minute(to_timestamp(ts)) in (59, 0, 1))::int) filter (where {fg}),
+                                  avg((minute(to_timestamp(ts)) in (59, 0, 1))::int)
+                           from fl where ts is not null""").fetchone()
+    if edge[0] is not None:
+        print(f"  starting in minutes :59-:01 of an hour: flagged {100 * edge[0]:.1f}%, all rows {100 * edge[1]:.1f}% (even spread 5.0%)")

@@ -17,7 +17,9 @@
 --   digits in a Java-only lineage, by a spreadsheet or another tool (CIC-IDS2017's
 --   Friday-Afternoon-DDos file, alone of its eight); both Java's and another form
 --   in one column, that part of the rows was (CIC-DDoS2019: Flow IAT columns in
---   Python's form, Flow Bytes/s in Java's, Syn.csv's Flow Bytes/s mixed). Integer columns (counts,
+--   Python's form, Flow Bytes/s in Java's, Syn.csv's Flow Bytes/s mixed). A
+--   spreadsheet's General format (or printf) writes 1.45E+07: three significant
+--   digits mean the value was rounded (CIPMAIDS2023's Flow Bytes/s and IATs). Integer columns (counts,
 --   ports, protocol, flags, duration: integers in every extractor) written as 3.0
 --   went through a float column (pandas, an integer column with a missing value).
 -- * post_processing_tools: the evidence by tool, together with the CSV and row
@@ -39,12 +41,15 @@ java_only as (select lineage_name() in ('CICFlowMeter (ahlashkari) or unknown fo
     'Huang et al. (fix/packet-segment-lengths)', 'LSPR fork (Dijk et al.)') j),
 big as (select coalesce(sum(big), 0) big, coalesce(sum(big_e), 0) java, coalesce(sum(big_py), 0) py,
                coalesce(sum(big_plain), 0) plain, coalesce(sum(big_frac), 0) frac,
+               coalesce(sum(big_sci), 0) sci, coalesce(sum(big_sci3), 0) sci3,
+               string_agg(col, ', ' order by col) filter (where big_sci > 0) scicols,
                string_agg(col, ', ' order by col) filter (where big_py > 0) pycols,
                string_agg(col, ', ' order by col) filter (where big_plain > 0) plaincols,
-               string_agg(col, ', ' order by col) filter (where big_e > 0 and big_py = 0 and big_plain = 0) javacols,
-               string_agg(col, ', ' order by col) filter (where big_e > 0 and big_py + big_plain > 0) mixed
+               string_agg(col, ', ' order by col) filter (where big_e > 0 and big_py + big_plain + big_sci = 0) javacols,
+               string_agg(col, ', ' order by col) filter (where big_e > 0 and big_py + big_plain + big_sci > 0) mixed
         from nf where kind = 'double'),
-spread as (select (select j from java_only) and (select plain from big) > 0 s),
+-- No extractor writes 1.45E+07; plain digits only matter where the extractor writes E.
+spread as (select ((select j from java_only) and (select plain from big) > 0) or (select sci from big) > 0 s),
 rewritten as (select (select k from ints) > 0 or (not (select p from py_native) and (select py from big) > 0)
                      or (select s from spread) r),
 ts as (select count(*) n,
@@ -59,7 +64,9 @@ ev as (
   select 'spreadsheet' tool, concat_ws('; ',
            case when (select capped from c) > 0 then printf('%d files at a spreadsheet''s row limit', (select capped from c)) end,
            case when (select nosec from ts) > 0.5 * (select n from ts) then 'timestamps without seconds' end,
-           case when (select s from spread) then 'doubles in plain digits where the extractor writes E notation (' || (select plaincols from big) || ')' end) what
+           case when (select j from java_only) and (select plain from big) > 0 then 'doubles in plain digits where the extractor writes E notation (' || (select plaincols from big) || ')' end,
+           case when (select sci from big) > 0 then printf('doubles as 1.45E+07 (%s), %d of %d with three or fewer significant digits: rounded',
+                (select scicols from big), (select sci3 from big), (select sci from big)) end) what
   union all
   select 'pandas/Python', concat_ws('; ',
            case when (select count(*) from pidx) > 0 then printf('saved index column "%s"', index_column()) end,
@@ -87,16 +94,19 @@ union all
 select 'number_rewritten',
        case when (select count(*) from nf) = 0 then 'n/a'
             when (select r from rewritten) then 'info' else 'clean' end,
-       (select py from big) + case when (select s from spread) then (select plain from big) else 0 end, (select big from big),
+       (select py from big) + (select sci from big)
+         + case when (select j from java_only) then (select plain from big) else 0 end, (select big from big),
        concat_ws('; ',
          case when (select k from ints) > 0 then 'integers written as floats in ' || (select cols from ints) end,
          case when (select big from big) = 0 then 'no doubles >= 1e7 (smaller ones look the same from every writer)'
-              else printf('doubles >= 1e7: %d Java (2.9999E7), %d Python (29999000.0), %d plain digits (29999000), %d other decimals (can''t say)',
-                          (select java from big), (select py from big), (select plain from big), (select frac from big)) end,
+              else printf('doubles >= 1e7: %d Java (2.9999E7), %d Python (29999000.0), %d plain digits (29999000), %d spreadsheet or printf (1.45E+07; %d rounded to three or fewer significant digits), %d other decimals (can''t say)',
+                          (select java from big), (select py from big), (select plain from big), (select sci from big),
+                          (select sci3 from big), (select frac from big)) end,
          case when (select p from py_native) then 'Python''s form is the Python port''s own' end,
          case when not (select p from py_native) and (select py from big) > 0
               then 'rewritten by Python: ' || (select pycols from big) end,
-         case when (select s from spread) then 'plain digits where the extractor writes E notation (a spreadsheet or another tool): ' || (select plaincols from big) end,
+         case when (select j from java_only) and (select plain from big) > 0 then 'plain digits where the extractor writes E notation (a spreadsheet or another tool): ' || (select plaincols from big) end,
+         case when (select sci from big) > 0 then 'a spreadsheet''s or printf''s E+NN form (rounded where short): ' || (select scicols from big) end,
          case when (select javacols from big) is not null then 'as written by Java: ' || (select javacols from big) end,
          case when (select mixed from big) is not null then 'both forms (part of the rows rewritten): ' || (select mixed from big) end)
 union all

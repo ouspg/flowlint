@@ -143,12 +143,14 @@ def post_tools(con, sources, cols, mapped):
     """Tables for traces of re-saving tools, from the raw text (empty for Parquet):
     pidx, per file, the values of a first column that looks like a saved pandas
     index; numfmt, per mapped column, integers written as x.0, and doubles of 1e7 or
-    more by notation: Java's E (2.9999E7), Python's whole numbers (29999000.0), plain
-    digits (29999000: NetFlowMeter, a spreadsheet), other decimals (29999000.5:
-    Python or .NET, can't say); smaller doubles look the same from every writer."""
+    more by notation: Java's E (2.9999E7), Python's (29999000.0, 1e+16), plain digits
+    (29999000: NetFlowMeter, a spreadsheet), a spreadsheet's or printf's E+NN
+    (1.45E+07; big_sci3 of them with three or fewer significant digits, i.e.
+    rounded), other decimals (29999000.5: Python or .NET, can't say); smaller
+    doubles look the same from every writer."""
     con.execute("create or replace table pidx (file varchar, n bigint, ints bigint, lo bigint, hi bigint, nd bigint)")
     con.execute("""create or replace table numfmt (col varchar, kind varchar, n bigint, dotzero bigint,
-        big bigint, big_e bigint, big_py bigint, big_plain bigint, big_frac bigint)""")
+        big bigint, big_e bigint, big_py bigint, big_plain bigint, big_frac bigint, big_sci bigint, big_sci3 bigint)""")
     files = list(csv_files(sources))
     first = cols[0] if files and re.match(INDEX_NAME, cols[0].strip().lower()) else None
     con.execute(f"create or replace macro index_column() as {sql_str(first)}")
@@ -168,10 +170,15 @@ def post_tools(con, sources, cols, mapped):
                 parts.append(f"""select {sql_str(mapped[norm].strip())}, '{kind}', count({t}),
                     count(*) filter (where regexp_matches({t}, '^-?[0-9]+\\.0+$')),
                     count(*) filter (where {big}),
-                    count(*) filter (where {big} and regexp_matches({t}, '[eE]')),
-                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+\\.0+$')),
+                    -- Java: 1.0E16, 2.9999E7 (capital E, no plus, no leading zero)
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]\\.[0-9]+E[1-9][0-9]*$')),
+                    -- Python: whole numbers with .0, and 1e+16 from 1e16 up
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?([0-9]+\\.0+|[0-9](\\.[0-9]+)?e\\+[0-9]+)$')),
                     count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+$')),
-                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+\\.[0-9]*[1-9][0-9]*$'))
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9]+\\.[0-9]*[1-9][0-9]*$')),
+                    -- spreadsheet General format or printf: 1.45E+07
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9](\\.[0-9]+)?E\\+[0-9]{{2,}}$')),
+                    count(*) filter (where {big} and regexp_matches({t}, '^-?[0-9](\\.[0-9]{{0,2}})?E\\+[0-9]{{2,}}$'))
                     from raw""")
     if parts:
         con.execute("insert into numfmt " + " union all ".join(parts))
