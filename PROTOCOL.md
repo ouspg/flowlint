@@ -5,7 +5,8 @@ reimplementations) did to a published flow dataset, from the CSV or Parquet
 alone. This file records which checks were fixed before which datasets were
 run, so that results on the held-out datasets can be read as confirmatory.
 
-Frozen: version v1 (git tag `v1`). Checks are the SQL files in `checks/`
+Frozen: version v1 (git tag `v1`), then v2 (git tag `v2`, 2026-11-03; see the
+end of this file). Checks are the SQL files in `checks/`
 (CICFlowMeter-style CSVs) and `checks_zeek/` (Zeek conn logs), run by
 `flowlint.py`; the column map and timestamp parsing in `flowlint.py` are part of
 the frozen version.
@@ -94,7 +95,7 @@ verdict changed. Counts in split_after_first_fin, split_syn_retries and
 timeout_splits vary by a few rows between runs of either version (ties on
 second-resolution timestamps), as does the order of multi-row output.
 
-## v2 (in progress; rule 2)
+## v2 (frozen 2026-11-03, tag `v2`; rule 2)
 
 Checks added or changed after v1, with the date and the datasets already seen
 when they were written. They are exploratory on those datasets and
@@ -117,3 +118,45 @@ confirmatory only on reserve datasets run after the v2 freeze.
 | 2026-11-02 | ipv6_milliseconds (22) | start-time criteria only (raw magnitude, or parsed IPv6 start ~1000x earlier); the duration ratio depended on the traffic mix and fired on synthetic data without the bug | same |
 | 2026-11-02 | timestamp parsing (flowlint.py); timestamp_format (18) message | ISO timestamps with microseconds parsed; zone-less local time attributed to the Python port or the unpatched Engelen/Huang command-line tool | same |
 | 2026-11-02 | first_packet_twice (15) | 10,000-row minimum dropped (it belongs to single_packet_flows_missing); the check's own guard of 100 two-packet one-way flows stays. The Python port's synthetic output (7,730 rows) was n/a before | development datasets (all over 10,000 rows: no change); synthetic canaries |
+
+Also seen while writing v2 (development, exploratory): the synthetic canaries
+(synth.py's 44 cases, injected by inject.py: 500 per case alone, and 100 per case
+alone and inside the first 100 MB of the MAWI samplepoint-F trace of 2026-10-31
+05:00Z) run through eleven extractors: CICFlowMeter V3, stock with IPv6 enabled,
+stock with the IPv6 fixes, Huang et al.'s line unpatched, patched and with the IPv6
+fixes only, the Python port 0.5.0, NetFlowMeter, nfstream 6.6, Zeek 9 and Argus.
+Per-case results inside real traffic were identical to the canaries alone for all
+but the Python port, whose flow cuts follow the wall clock.
+
+## v2 freeze: reserve datasets and predictions (2026-11-03)
+
+Seen of the reserve datasets before this freeze: download logs, file names and
+sizes (CIC listing), the READMEs (CRCDDoS2022, CIPMAIDS2023-1, CIC-IoT2023), and
+an archive listing of InSDN's Kaggle copy (three CSV names, sizes and CRCs). No
+CSV or archive content.
+
+Each reserve dataset is run once with v2 (DuckDB 2.0.0) and every verdict is
+reported. The predictions below are the confirmatory part: each listed check
+verdict is a hit or a miss. The profiles come from the controls run on real
+traffic (MAWI with canaries, see above), keeping only checks that depend on the
+extractor and not on the traffic:
+
+- **V3/V4 profile** (stock CICFlowMeter V3 and the CICFlowMeter-4 jar; both
+  controls agree): lineage CICFlowMeter (ahlashkari) or unknown fork;
+  ipv6_present fire; icmp_missing fire; tcp_flag_counts fire;
+  single_packet_flows_missing fire; first_packet_twice clean;
+  time_and_length_units info "whole microseconds" and "payload bytes".
+- **V3 only:** timestamp_format fire (12-hour clock without AM/PM), as on
+  CIC-IDS2017 as released.
+
+| Dataset | Extractor as published | Predicted |
+|---|---|---|
+| CIC-DDoS2019 | CICFlowMeter V3 (CIC) | V3/V4 profile + V3 only |
+| CIPMAIDS2023-1 | "Cicflowmeter-4" (README) | V3/V4 profile |
+| InSDN (original CSVs) | CICFlowMeter, version not stated | V3/V4 profile |
+| CRCDDoS2022 | not stated | lineage reported; if CICFlowMeter (ahlashkari) or unknown fork, the V3/V4 profile; otherwise no prediction |
+| CIC-IoT2023 | the authors' own scripts | lineage not CICFlowMeter-like; every check without `-- scope: generic` n/a |
+
+All other verdicts on these datasets are reported as exploratory findings. Negative
+controls (NF-*, UNSW-NB15, TON_IoT) are optional; if run, the prediction is the
+CIC-IoT2023 one.
