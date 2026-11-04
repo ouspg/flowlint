@@ -17,6 +17,8 @@ row the way the aggregate checks count it:
   oversized      a packet longer than an Ethernet frame (1,514 bytes; segmentation offload
                  at the capturing host, or jumbo frames) - offload_frames
   v6_zero_flags  IPv6 TCP with all flags and windows zero - ipv6_zero_flags
+  iat_ts         an inter-arrival time that is the row's own capture time (exploratory,
+                 after v3-l2: NTLFlowLyzer's one-packet flows) - iat_timestamp
 
 Label: the dataset's Label column (auto: a column whose name is "label" in any case
 or spacing), the first group of REGEX on the file name, or with --rt-list "red team"
@@ -152,11 +154,14 @@ select label, ts, proto, src_ip, dst_ip, v6,
   dn > 1 duplicate,
   coalesce(proto = 0, false) proto0,
   coalesce(pkt_len_max > 1514, false) oversized,
+  coalesce(ts > 1e8 and (abs(coalesce(flow_iat_max, flow_iat_mean) - ts) < 86400
+           or abs(coalesce(flow_iat_max, flow_iat_mean) / 1e3 - ts) < 86400
+           or abs(coalesce(flow_iat_max, flow_iat_mean) / 1e6 - ts) < 86400), false) iat_ts,
   coalesce(v6 and proto = 6 and coalesce(syn, 0) + coalesce(fin, 0) + coalesce(rst, 0) = 0
            and coalesce(fwd_init_win, 0) <= 0 and coalesce(bwd_init_win, 0) <= 0 and syn is not null, false) v6_zero_flags
 from w""")
 
-FLAGS = ["appendix", "continuation", "zero_dur_rate", "duplicate", "proto0", "oversized", "v6_zero_flags"]
+FLAGS = ["appendix", "continuation", "zero_dur_rate", "duplicate", "proto0", "oversized", "v6_zero_flags", "iat_ts"]
 # TCP-only artifacts are counted over each label's TCP rows, so that a label without
 # TCP (a UDP flood) does not come out at 0% merely for having no TCP.
 SCOPE = {"appendix": "proto = 6", "continuation": "proto = 6", "v6_zero_flags": "proto = 6"}
@@ -193,6 +198,8 @@ def compare(k1, n1, k0, n0):
     +0.5 on all four cells only when a cell is zero; +inf when only the comparison share
     is 0, 1 when both are), risk difference in points (Newcombe's hybrid score 95% CI),
     and rule 1 "clearly differs": ratio >= 2 or <= 0.5 and |difference| >= 1 point."""
+    if n1 == 0 or n0 == 0:  # one group holds every row: nothing to compare against
+        return "no comparison group"
     p1, p0 = k1 / n1, k0 / n0
     if p0 > 0:
         rr = p1 / p0

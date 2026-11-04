@@ -45,9 +45,9 @@ COLUMNS = {
     "pkt_len_max": ["packet length max", "max packet length", "pkt len max", "flow_pkts_payload.max"],
     "pkt_len_min": ["packet length min", "min packet length", "pkt len min", "flow_pkts_payload.min"],
     "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot"],
-    "flow_iat_mean": ["iat mean", "flow iat mean", "flow_iat.avg"],
-    "flow_iat_max": ["iat max", "flow iat max"],
-    "flow_iat_min": ["iat min", "flow iat min"],
+    "flow_iat_mean": ["iat mean", "flow iat mean", "flow_iat.avg", "packets_iat_mean"],
+    "flow_iat_max": ["iat max", "flow iat max", "packets_iat_max"],
+    "flow_iat_min": ["iat min", "flow iat min", "packets_iat_min"],
     "source_file": ["source file", "source_file", "src file", "file"],
     "flow_bytes_s": ["bytes per s", "flow bytes/s", "flow byts/s", "payload_bytes_per_second"],
     "flow_pkts_s": ["pkt per s", "flow packets/s", "flow pkts/s", "flow_pkts_per_sec"],
@@ -257,6 +257,9 @@ def build_view(con, sources):
         {col('flow_bytes_s')}, {col('flow_pkts_s')}, {col('idle_min')}, {col('active_max')},
         ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
         from raw""")
+    # The raw columns with each row's start time, for checks that look for time
+    # inside the features (27_time_in_features).
+    con.execute(f"create or replace view rawts as select *, {ts[:ts.rindex(' as ts')]} as __ts from raw")
     return cols, mapped
 
 
