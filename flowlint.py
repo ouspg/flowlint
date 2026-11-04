@@ -27,30 +27,30 @@ HERE = pathlib.Path(__file__).resolve().parent
 # stripping spaces, underscores, dots and slashes.
 COLUMNS = {
     "flow_id": ["flow id", "flowid"],
-    "src_ip": ["src addr", "src ip", "source ip", "srcip", "src_ip"],
-    "dst_ip": ["dst addr", "dst ip", "destination ip", "dstip", "dst_ip"],
-    "src_port": ["src port", "source port", "srcport", "src_port"],
-    "dst_port": ["dst port", "destination port", "dstport", "dst_port"],
-    "proto": ["ip prot", "protocol"],
-    "ts_raw": ["timestamp", "mtimestampstart"],
+    "src_ip": ["src addr", "src ip", "source ip", "srcip", "src_ip", "id.orig_h"],
+    "dst_ip": ["dst addr", "dst ip", "destination ip", "dstip", "dst_ip", "id.resp_h"],
+    "src_port": ["src port", "source port", "srcport", "src_port", "id.orig_p"],
+    "dst_port": ["dst port", "destination port", "dstport", "dst_port", "id.resp_p"],
+    "proto": ["ip prot", "protocol", "proto"],
+    "ts_raw": ["timestamp", "mtimestampstart", "ts"],
     "duration_us": ["flow duration"],
     "duration_s": ["duration"],
-    "fwd_pkts": ["fwd pkt cnt", "total fwd packet", "total fwd packets", "tot fwd pkts", "fwd packets count"],
-    "bwd_pkts": ["bwd pkt cnt", "total bwd packets", "total backward packets", "tot bwd pkts", "bwd packets count"],
-    "syn": ["flag syn", "syn flag count", "syn flag cnt", "syn flag counts"],
-    "fin": ["flag fin", "fin flag count", "fin flag cnt", "fin flag counts"],
-    "rst": ["flag rst", "rst flag count", "rst flag cnt", "rst flag counts"],
-    "fwd_init_win": ["fwd tcp init win bytes", "fwd init win bytes", "init_win_bytes_forward", "init fwd win byts"],
-    "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts"],
-    "pkt_len_max": ["packet length max", "max packet length", "pkt len max"],
-    "pkt_len_min": ["packet length min", "min packet length", "pkt len min"],
-    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes"],
-    "flow_iat_mean": ["iat mean", "flow iat mean"],
+    "fwd_pkts": ["fwd pkt cnt", "total fwd packet", "total fwd packets", "tot fwd pkts", "fwd packets count", "fwd_pkts_tot"],
+    "bwd_pkts": ["bwd pkt cnt", "total bwd packets", "total backward packets", "tot bwd pkts", "bwd packets count", "bwd_pkts_tot"],
+    "syn": ["flag syn", "syn flag count", "syn flag cnt", "syn flag counts", "flow_syn_flag_count"],
+    "fin": ["flag fin", "fin flag count", "fin flag cnt", "fin flag counts", "flow_fin_flag_count"],
+    "rst": ["flag rst", "rst flag count", "rst flag cnt", "rst flag counts", "flow_rst_flag_count"],
+    "fwd_init_win": ["fwd tcp init win bytes", "fwd init win bytes", "init_win_bytes_forward", "init fwd win byts", "fwd_init_window_size"],
+    "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts", "bwd_init_window_size"],
+    "pkt_len_max": ["packet length max", "max packet length", "pkt len max", "flow_pkts_payload.max"],
+    "pkt_len_min": ["packet length min", "min packet length", "pkt len min", "flow_pkts_payload.min"],
+    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot"],
+    "flow_iat_mean": ["iat mean", "flow iat mean", "flow_iat.avg"],
     "flow_iat_max": ["iat max", "flow iat max"],
     "flow_iat_min": ["iat min", "flow iat min"],
     "source_file": ["source file", "source_file", "src file", "file"],
-    "flow_bytes_s": ["bytes per s", "flow bytes/s", "flow byts/s"],
-    "flow_pkts_s": ["pkt per s", "flow packets/s", "flow pkts/s"],
+    "flow_bytes_s": ["bytes per s", "flow bytes/s", "flow byts/s", "payload_bytes_per_second"],
+    "flow_pkts_s": ["pkt per s", "flow packets/s", "flow pkts/s", "flow_pkts_per_sec"],
     "idle_min": ["idle min"],
     "active_max": ["active max"],
 }
@@ -239,7 +239,10 @@ def build_view(con, sources):
         p = f'upper(trim("{mapped["proto"]}"::varchar))'
         proto = (f"coalesce(try_cast({p} as bigint), case {p} when 'TCP' then 6 when 'UDP' then 17 "
                  f"when 'ICMP' then 1 when 'ICMPV6' then 58 end) as proto")
-    # Duration in microseconds, or in seconds (NTLFlowLyzer's "duration").
+    # Duration in microseconds, or in seconds (NTLFlowLyzer's "duration",
+    # zeek-flowmeter's "flow_duration", which squashes to CICFlowMeter's name).
+    if zfm(cols):
+        mapped["duration_s"] = mapped.pop("duration_us")
     dur = col('duration_us')
     if "duration_us" not in mapped and "duration_s" in mapped:
         dur = f'try_cast(trim("{mapped["duration_s"]}"::varchar) as double) * 1e6 as duration_us'
@@ -257,8 +260,15 @@ def build_view(con, sources):
     return cols, mapped
 
 
+def zfm(cols):
+    """zeek-flowmeter output (flowmeter.log, alone or joined to conn.log by zfm_join.py)."""
+    return {"fwdpktstot", "flowduration", "flowiatavg"} <= {squash(c) for c in cols}
+
+
 def lineage(cols):
     s = {squash(c) for c in cols}
+    if zfm(cols):
+        return "zeek-flowmeter (CICFlowMeter features computed in Zeek)"
     if {"uid", "history", "connstate"} <= s:
         return "Zeek conn log"
     if {"srcaddr", "ipprot", "fwdpktcnt"} <= s:
@@ -308,7 +318,9 @@ def main():
     name = a.name or a.sources[0]
     results = []
     # Zeek conn logs (as parquet or JSON) get their own checks over view z.
-    zeek = {"uid", "history", "conn_state"} <= set(cols)
+    # zeek-flowmeter joined to conn.log has these too, but carries the
+    # CICFlowMeter feature set, so it gets the CICFlowMeter checks.
+    zeek = {"uid", "history", "conn_state"} <= set(cols) and not zfm(cols)
     checkdir = HERE / ("checks_zeek" if zeek else "checks")
     if zeek:
         con.execute("""create or replace view z as select ts::double ts, uid, proto,

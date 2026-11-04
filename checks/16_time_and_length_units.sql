@@ -4,7 +4,7 @@
 --   implementation (the Python ports) gives fractional microseconds, or reports
 --   seconds. Rounding after export can hide a float-time tool; nothing turns Java
 --   output fractional (a unit change gives a 0.001 grid instead). Sharper: gaps
---   from subtracting 64-bit float epoch seconds (scapy packet times) are exact
+--   from subtracting 64-bit float epoch seconds (scapy or Zeek packet times) are exact
 --   multiples of the float spacing at the epoch, 2^-22 s = 0.2384... us for
 --   2004-2038; only the extractor can produce that (TRUSTLab: 98.5% of gaps).
 -- * Length: Java CICFlowMeter's packet lengths are payload bytes (0 for a bare
@@ -30,7 +30,7 @@ select 'time_and_length_units',
        printf('time: %s; packet lengths: %s',
               case when n2 < 100 then 'too few flows with a gap'
                    when med_d < 1 and frac > 0.5 then printf('seconds as floats (median duration %.4g)', med_d)
-                   when f64 > 0.5 then printf('gaps are multiples of 2^-22 s on %.0f%% of single gaps: subtracted float epoch seconds (scapy-style Python extractor, not Java CICFlowMeter)', 100 * f64)
+                   when f64 > 0.5 then printf('gaps are multiples of 2^-22 s on %.0f%% of single gaps: subtracted float epoch seconds (an extractor that keeps packet times as doubles, such as the scapy port or Zeek; Java CICFlowMeter keeps integer microseconds)', 100 * f64)
                    when frac > 0.5 then printf('fractional microseconds on %.0f%% of single gaps (float-time implementation, not Java CICFlowMeter)', 100 * frac)
                    else printf('whole microseconds (%.1f%% fractional; Java CICFlowMeter-like)', 100 * frac) end,
               case when nt < 100 then 'too few TCP rows'
