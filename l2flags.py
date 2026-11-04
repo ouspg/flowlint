@@ -50,6 +50,8 @@ ap.add_argument("--label-expr", default=None,
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
 ap.add_argument("--rt-list", default=None)
 ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (e.g., all_rt_ips)")
+ap.add_argument("--memory-limit", default="8GB")
+ap.add_argument("--temp-dir", default=None, help="DuckDB spill directory")
 ap.add_argument("--hide-addresses", action="store_true",
                 help="name hosts and networks by rank only (always on with --rt-list)")
 ap.add_argument("--firru", default=None, help="directory holding the firru package (for --rt-list)")
@@ -58,7 +60,9 @@ sys.path.insert(0, a.flowlint_dir)
 import flowlint  # noqa: E402
 
 con = duckdb.connect()
-con.execute("set TimeZone = 'UTC'; set memory_limit = '8GB'; set preserve_insertion_order = false")
+con.execute(f"set TimeZone = 'UTC'; set memory_limit = '{a.memory_limit}'; set preserve_insertion_order = false")
+if a.temp_dir:
+    con.execute(f"set temp_directory = '{a.temp_dir}'")
 con.execute("set disabled_optimizers = 'statistics_propagation'")
 # Extra read_csv options: the file name (only available with filename = true), and
 # an encoding for files that are not UTF-8 (CIC-IDS2017 writes its web-attack labels
@@ -105,6 +109,10 @@ con.execute("create table t as " + body)
 # Empty rows (CIC-IDS2017: 288,602) are not flows: post_processing counts them apart,
 # and here they would all be duplicates of each other.
 # Without any of those columns (another extractor's feature set) nothing is deleted.
+# Rows for which --label-expr gives no label are left out (CRCDDoS2022: numeric
+# labels shifted by a spreadsheet round-trip).
+if a.label_expr:
+    con.execute("delete from t where label is null")
 con.execute("""delete from t where src_ip is null and ts is null and fwd_pkts is null
                and (select count(src_ip) + count(ts) + count(fwd_pkts) from t) > 0""")
 if a.rt_list:
