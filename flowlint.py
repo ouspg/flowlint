@@ -34,11 +34,12 @@ COLUMNS = {
     "proto": ["ip prot", "protocol"],
     "ts_raw": ["timestamp", "mtimestampstart"],
     "duration_us": ["flow duration"],
-    "fwd_pkts": ["fwd pkt cnt", "total fwd packet", "total fwd packets", "tot fwd pkts"],
-    "bwd_pkts": ["bwd pkt cnt", "total bwd packets", "total backward packets", "tot bwd pkts"],
-    "syn": ["flag syn", "syn flag count", "syn flag cnt"],
-    "fin": ["flag fin", "fin flag count", "fin flag cnt"],
-    "rst": ["flag rst", "rst flag count", "rst flag cnt"],
+    "duration_s": ["duration"],
+    "fwd_pkts": ["fwd pkt cnt", "total fwd packet", "total fwd packets", "tot fwd pkts", "fwd packets count"],
+    "bwd_pkts": ["bwd pkt cnt", "total bwd packets", "total backward packets", "tot bwd pkts", "bwd packets count"],
+    "syn": ["flag syn", "syn flag count", "syn flag cnt", "syn flag counts"],
+    "fin": ["flag fin", "fin flag count", "fin flag cnt", "fin flag counts"],
+    "rst": ["flag rst", "rst flag count", "rst flag cnt", "rst flag counts"],
     "fwd_init_win": ["fwd tcp init win bytes", "fwd init win bytes", "init_win_bytes_forward", "init fwd win byts"],
     "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts"],
     "pkt_len_max": ["packet length max", "max packet length", "pkt len max"],
@@ -232,10 +233,21 @@ def build_view(con, sources):
             try_strptime({t}, '%Y-%m-%d %H:%M:%S.%f')))
         end as ts"""
 
+    # Protocol as a number, or as a name (NTLFlowLyzer writes "TCP").
+    proto = col('proto', 'bigint')
+    if "proto" in mapped:
+        p = f'upper(trim("{mapped["proto"]}"::varchar))'
+        proto = (f"coalesce(try_cast({p} as bigint), case {p} when 'TCP' then 6 when 'UDP' then 17 "
+                 f"when 'ICMP' then 1 when 'ICMPV6' then 58 end) as proto")
+    # Duration in microseconds, or in seconds (NTLFlowLyzer's "duration").
+    dur = col('duration_us')
+    if "duration_us" not in mapped and "duration_s" in mapped:
+        dur = f'try_cast(trim("{mapped["duration_s"]}"::varchar) as double) * 1e6 as duration_us'
+
     con.execute(f"""create or replace view f as select
         {text('flow_id')}, {text('src_ip')}, {text('dst_ip')},
-        {col('src_port', 'bigint')}, {col('dst_port', 'bigint')}, {col('proto', 'bigint')},
-        {text('ts_raw')}, {ts}, {col('duration_us')},
+        {col('src_port', 'bigint')}, {col('dst_port', 'bigint')}, {proto},
+        {text('ts_raw')}, {ts}, {dur},
         {col('fwd_pkts')}, {col('bwd_pkts')}, {col('syn')}, {col('fin')}, {col('rst')},
         {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')},
         {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {text('source_file')},
@@ -259,6 +271,8 @@ def lineage(cols):
         return "Engelen et al. lineage"
     if any(c != c.lstrip() for c in cols) and "sourceip" in s:
         return "CICFlowMeter-V3 as released with CIC-IDS2017 (space-prefixed names)"
+    if {"packetscount", "fwdpacketscount"} <= s:
+        return "NTLFlowLyzer (Shafi et al., the CICFlowMeter authors' successor)"
     if "flowid" in s:
         return "CICFlowMeter (ahlashkari) or unknown fork"
     if "tot_fwd_pkts" in cols and "flow_iat_mean" in cols:
