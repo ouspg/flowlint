@@ -95,6 +95,18 @@ verdict changed. Counts in split_after_first_fin, split_syn_retries and
 timeout_splits vary by a few rows between runs of either version (ties on
 second-resolution timestamps), as does the order of multi-row output.
 
+**v2.0.1** (2026-11-04, tag `v2.0.1`). post_processing on datasets without any
+address, timestamp or packet-count column (CIC-IoT2023's own feature set): v2
+counted every row there as empty, which made the duplicate count negative; an
+empty row is now one whose every field is blank. Verdicts compared with v2 on
+the 24 development and control inputs: all identical.
+
+**v2.0.2** (2026-11-04, tag `v2.0.2`). The environment variable FLOWLINT_MEMORY
+overrides DuckDB's 4 GB memory limit; the default is unchanged, so every run
+without it is identical to v2.0.1. post_processing's ungrouped
+`count(distinct ...)` cannot spill to disk and ran out of memory on Liu et al.'s
+CSE-CIC-IDS2018 release (63M rows, run after the registrations, exploratory).
+
 ## v2 (frozen 2026-11-03, tag `v2`; rule 2)
 
 Checks added or changed after v1, with the date and the datasets already seen
