@@ -10,6 +10,7 @@ checks/*.sql against it. Each check returns rows of
 (check, verdict, affected, total, detail) with verdict fire, clean or n/a;
 a check whose columns are missing reports n/a.
 """
+import os
 import argparse
 import glob
 import gzip
@@ -221,7 +222,9 @@ def main():
     con = duckdb.connect()
     con.execute("set TimeZone = 'UTC'")
     # Spill to disk rather than be killed on multi-million-row CSVs.
-    con.execute("set memory_limit = '4GB'")
+    # FLOWLINT_MEMORY raises the limit for very large datasets (v2.0.2, rule 3:
+    # the default is unchanged, and the limit changes no verdict that completes).
+    con.execute(f"set memory_limit = '{os.environ.get('FLOWLINT_MEMORY', '4GB')}'")
     con.execute("set preserve_insertion_order = false")
     # DuckDB 2.0.0 fails to bind split_part(...) = constant on an all-NULL column
     # (duckdb#26813, fixed after 2.0.0); drop once on a release with the fix.
