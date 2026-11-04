@@ -47,6 +47,8 @@ ap.add_argument("--label-from-file", default=None)
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
 ap.add_argument("--rt-list", default=None)
 ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (LS26: all_rt_ips)")
+ap.add_argument("--hide-addresses", action="store_true",
+                help="name hosts and networks by rank only (always on with --rt-list)")
 ap.add_argument("--firru", default=None, help="directory holding the firru package (for --rt-list)")
 a = ap.parse_args()
 sys.path.insert(0, a.flowlint_dir)
@@ -126,7 +128,7 @@ w as (
       lag(ts) over (partition by k, proto = 6 order by ts, duration_us desc, rh) end pts,
     row_number() over (partition by rh order by rid) dn
   from b)
-select label, ts, proto,
+select label, ts, proto, src_ip, dst_ip, v6,
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
            and ((select broken from tcp) or syn = 0), false) appendix,
   coalesce(proto = 6 and (select cap from tcp) >= 10 and src_ip is not null
@@ -199,6 +201,34 @@ def compare(k1, n1, k0, n0):
             f"{100 * d:+.2f} [{100 * lo:+.2f}, {100 * hi:+.2f}]" + ("  CLEARLY DIFFERS" if material else ""))
 
 
+# Hosts and networks: an artifact of the capturing or sending host (offload above
+# all) follows addresses whatever the label. Each source and destination host, and
+# each IPv4 /24 and IPv6 /64, with >= 1,000 rows in scope is held against all
+# other rows with rule 1. Most captures are expected to show nothing; that is a
+# result too. Addresses are printed only for public datasets.
+hide = a.hide_addresses or bool(a.rt_list)
+con.execute("install inet; load inet")
+KEYS = [("source host", "src_ip"), ("destination host", "dst_ip"),
+        ("source network", "host(network(try_cast(src_ip || case when v6 then '/64' else '/24' end as inet)))"),
+        ("destination network", "host(network(try_cast(dst_ip || case when v6 then '/64' else '/24' end as inet)))")]
+
+
+def by_address(fg, scope, tot, n):
+    if not tot or not con.execute(f"select count(src_ip) from fl where {scope}").fetchone()[0]:
+        return
+    for name, key in KEYS:
+        rows = con.execute(f"""select {key} a, count(*) m, count(*) filter (where {fg}) k from fl
+                               where {scope} and {key} is not null group by 1 having count(*) >= 1000
+                               order by k desc, m desc""").fetchall()
+        hits = [(ad, m, k) for ad, m, k in rows if "CLEARLY DIFFERS" in compare(k, m, tot - k, n - m)]
+        up = sum(1 for _, m, k in hits if k / m > (tot - k) / (n - m))
+        print(f"  by {name}: {len(rows):,} with >= 1,000 rows; clearly differ: {up} more, {len(hits) - up} less")
+        for i, (ad, m, k) in enumerate(rows[:3], 1):
+            lab = f"#{i}" if hide else str(ad)
+            print(f"    {lab:<24} {m:>11,} rows {k:>9,} flagged ({100 * k / m:6.2f}%, {100 * k / tot:5.1f}% of flagged)"
+                  f"  vs rest {compare(k, m, tot - k, n - m)}")
+
+
 for fg in FLAGS:
     scope = SCOPE.get(fg, "true")
     rows = con.execute(f"""select coalesce(label, '(none)') l, count(*) n, count(*) filter (where {fg}) k
@@ -243,3 +273,4 @@ for fg in FLAGS:
                            from fl where ts is not null""").fetchone()
     if edge[0] is not None:
         print(f"  starting in minutes :59-:01 of an hour: flagged {100 * edge[0]:.1f}%, all rows {100 * edge[1]:.1f}% (even spread 5.0%)")
+    by_address(fg, scope, tot, n)
