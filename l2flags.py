@@ -49,7 +49,7 @@ ap.add_argument("--label-expr", default=None,
                 help="SQL over the raw columns for the label (Liu et al.: 'Attempted' rows as BENIGN)")
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
 ap.add_argument("--rt-list", default=None)
-ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (LS26: all_rt_ips)")
+ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (e.g., all_rt_ips)")
 ap.add_argument("--hide-addresses", action="store_true",
                 help="name hosts and networks by rank only (always on with --rt-list)")
 ap.add_argument("--firru", default=None, help="directory holding the firru package (for --rt-list)")
@@ -73,7 +73,7 @@ if extra:
 cols, mapped = flowlint.build_view(con, a.sources)
 
 if a.rt_list:
-    # firru's loader (any of the shapes exercises publish; all_rt_ips for LS26) and
+    # firru's loader (any of the shapes exercises publish) and
     # prefix trees; looked up once per distinct address. Only counts are printed.
     if a.firru:
         sys.path.insert(0, a.firru)
