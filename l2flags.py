@@ -267,7 +267,7 @@ for fg in FLAGS:
     r0 = next(((nl, kl) for l, nl, kl in rows if l == ref), None)
     print(f"  {'label':<30} {'rows':>11} {'flagged':>9} {'share':>7} {'of flagged':>10} {'of all':>7}"
           f"  {'vs ' + ref[:12] + ': RR, RD (points)':>44}  {'vs rest: RR, RD (points)':>44}")
-    for l, nl, kl in rows[:15]:
+    for l, nl, kl in rows:
         mix = f"{100 * kl / tot:9.1f}%" if tot else f"{'-':>10}"
         vs_ref = compare(kl, nl, r0[1], r0[0]) if r0 and l != ref and nl >= 1000 else ""
         vs_rest = compare(kl, nl, tot - kl, n - nl) if nl >= 1000 and n - nl > 0 else ""
