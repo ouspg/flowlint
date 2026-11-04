@@ -45,6 +45,8 @@ ap.add_argument("sources", nargs="+")
 ap.add_argument("--label-col", default="auto")
 ap.add_argument("--ref-label", default=None, help="label the others are compared with (default BENIGN/other/normal, else the largest)")
 ap.add_argument("--label-from-file", default=None)
+ap.add_argument("--label-expr", default=None,
+                help="SQL over the raw columns for the label (Liu et al.: 'Attempted' rows as BENIGN)")
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
 ap.add_argument("--rt-list", default=None)
 ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (LS26: all_rt_ips)")
@@ -87,6 +89,8 @@ else:
     elif a.label_col != "none":
         lc = a.label_col
     label = f'trim("{lc}"::varchar)' if lc else "'all'"
+    if a.label_expr:
+        label = a.label_expr
 
 # f with the label, a row id and the raw row hash: the view's own select over raw.
 fsql = con.execute("select sql from duckdb_views() where view_name = 'f'").fetchone()[0]
