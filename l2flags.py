@@ -14,7 +14,8 @@ row the way the aggregate checks count it:
   zero_dur_rate  duration 0 and a NaN or infinite rate - infinite_rates
   duplicate      an exact duplicate of an earlier row - post_processing
   proto0         protocol 0 - icmp_missing, unsupported_traffic
-  offload        a packet longer than an Ethernet frame (1,514 bytes) - offload_frames
+  oversized      a packet longer than an Ethernet frame (1,514 bytes; segmentation offload
+                 at the capturing host, or jumbo frames) - offload_frames
   v6_zero_flags  IPv6 TCP with all flags and windows zero - ipv6_zero_flags
 
 Label: the dataset's Label column (auto: a column whose name is "label" in any case
@@ -138,12 +139,12 @@ select label, ts, proto, src_ip, dst_ip, v6,
   coalesce(duration_us = 0 and (isnan(flow_bytes_s) or isnan(flow_pkts_s) or isinf(flow_bytes_s) or isinf(flow_pkts_s)), false) zero_dur_rate,
   dn > 1 duplicate,
   coalesce(proto = 0, false) proto0,
-  coalesce(pkt_len_max > 1514, false) offload,
+  coalesce(pkt_len_max > 1514, false) oversized,
   coalesce(v6 and proto = 6 and coalesce(syn, 0) + coalesce(fin, 0) + coalesce(rst, 0) = 0
            and coalesce(fwd_init_win, 0) <= 0 and coalesce(bwd_init_win, 0) <= 0 and syn is not null, false) v6_zero_flags
 from w""")
 
-FLAGS = ["appendix", "continuation", "zero_dur_rate", "duplicate", "proto0", "offload", "v6_zero_flags"]
+FLAGS = ["appendix", "continuation", "zero_dur_rate", "duplicate", "proto0", "oversized", "v6_zero_flags"]
 # TCP-only artifacts are counted over each label's TCP rows, so that a label without
 # TCP (a UDP flood) does not come out at 0% merely for having no TCP.
 SCOPE = {"appendix": "proto = 6", "continuation": "proto = 6", "v6_zero_flags": "proto = 6"}
@@ -201,7 +202,7 @@ def compare(k1, n1, k0, n0):
             f"{100 * d:+.2f} [{100 * lo:+.2f}, {100 * hi:+.2f}]" + ("  CLEARLY DIFFERS" if material else ""))
 
 
-# Hosts and networks: an artifact of the capturing or sending host (offload above
+# Hosts and networks: an artifact of the capturing or sending host (oversized frames above
 # all) follows addresses whatever the label. Each source and destination host, and
 # each IPv4 /24 and IPv6 /64, with >= 1,000 rows in scope is held against all
 # other rows with rule 1. Most captures are expected to show nothing; that is a
