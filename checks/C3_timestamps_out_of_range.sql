@@ -5,7 +5,7 @@
 -- days, positive or negative. CSE-CIC-IDS2018: 14 protocol-0 flows dated
 -- January 1970 inside February 2018 files, durations down to -10.6 days.
 -- Out of range = more than 400 days from the median start time. Datasets with
--- relative timestamps (time since capture start) are n/a: 18_timestamp_format.
+-- relative timestamps (time since capture start) are n/a: F1 timestamp_format.
 with m as (select median(ts) med from f where ts is not null),
 o as (select f.*, abs(ts - med) > 400 * 86400 bad from f, m where ts is not null)
 select 'timestamps_out_of_range',

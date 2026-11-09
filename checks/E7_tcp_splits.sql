@@ -3,7 +3,7 @@
 -- * split_after_first_fin (no SYN): CICFlowMeter before Engelen et al.'s fixes
 --   (WTMC 2021, "TCP appendices") ends a flow at the first FIN, so the closing
 --   packets (ACK + FIN) become a separate flow with the same label. When the SYN
---   counter is broken (14_tcp_flag_counts fires) every small later flow counts.
+--   counter is broken (E6 tcp_flag_counts fires) every small later flow counts.
 -- * split_syn_retries (SYN): lines that end a flow on RST (Engelen and later)
 --   make each SYN->RST retry on the same 5-tuple its own flow, fragmenting scan-
 --   and beacon-like traffic. A choice of flow definition rather than a bug, but it

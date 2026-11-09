@@ -15,7 +15,7 @@ with c as (
                             greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port)
                order by ts, duration_us desc, hash(f))),
 cap as (select max(duration_us) / 1e6 cap_s,
-              -- SYN counter broken (as 14_tcp_flag_counts): CICFlowMeter V3 counts 1 on
+              -- SYN counter broken (as E6 tcp_flag_counts): CICFlowMeter V3 counts 1 on
               -- SYN-less continuations and 0 on the opening flow, so the SYN test is dropped.
               avg((syn = 0)::int) filter (where proto = 6) > 0.5 flags_broken from f),
 k as (select c.*, duration_us / 1e6 >= 0.98 * cap_s and (nsyn = 0 or flags_broken)

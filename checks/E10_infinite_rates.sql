@@ -3,7 +3,7 @@
 -- negative placeholder (-1) for zero-duration flows instead: info, not a fault,
 -- as long as every negative rate sits on a zero-duration row. A negative rate on
 -- a row with a positive duration is a real fault; a negative duration is a
--- different one (see 10_negative_duration.sql).
+-- different one (see C2 disordered_input).
 with r as (
   select count(*) n,
          count(*) filter (where isnan(flow_bytes_s) or isnan(flow_pkts_s)) nan,

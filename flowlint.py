@@ -318,7 +318,7 @@ def build_view(con, sources):
         ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
         from raw""")
     # The raw columns with each row's start time, for checks that look for time
-    # inside the features (27_time_in_features).
+    # inside the features (E12 time_in_features).
     con.execute(f"create or replace view rawts as select *, {ts[:ts.rindex(' as ts')]} as __ts from raw")
     return cols, mapped
 
@@ -358,6 +358,26 @@ def lineage(cols):
 
 
 NOT_CIC = "not CICFlowMeter-like"
+
+# v4 identifiers by type: F fingerprint, C capture, D flow definition, V coverage
+# (traffic missing), E extractor error, H file handling, G generic. Old v1-v3 file
+# numbers (C1-C27) map to these in the supplementary material and CHECK_IDS.md.
+CHECK_IDS = {
+    "timestamp_format": "F1", "time_and_length_units": "F2", "inferred_flow_timeout": "F3",
+    "timestamp_resolution": "F4", "flow_id_order": "F5",
+    "offload_frames": "C1", "disordered_input": "C2", "timestamps_out_of_range": "C3",
+    "file_boundaries": "C4", "capture_loss": "C5",
+    "timeout_splits": "D1", "split_syn_retries": "D2", "direction_guessed": "D3",
+    "ipv6_present": "V1", "icmp_missing": "V2", "udp_present": "V3", "unsupported_traffic": "V4",
+    "single_packet_flows_missing": "V5",
+    "ipv6_zero_flags": "E1", "ipv6_protocol_0": "E2", "ipv4_frames_as_ipv6": "E3", "ipv6_milliseconds": "E4",
+    "ipv6_udp_header_length": "E5", "tcp_flag_counts": "E6", "split_after_first_fin": "E7",
+    "split_after_fin_exchange": "E8", "first_packet_twice": "E9", "infinite_rates": "E10",
+    "iat_timestamp": "E11", "time_in_features": "E12",
+    "post_processing": "H1", "csv_format": "H2", "spreadsheet_row_cap": "H3", "rows_dropped_by_reader": "H4",
+    "post_processing_tools": "H5", "pandas_index": "H6", "number_rewritten": "H7",
+    "address_family": "G1", "split_gap": "G2", "ecn_order": "G3",
+}
 
 
 def main():
@@ -418,6 +438,10 @@ def main():
         except duckdb.Error as e:
             results.append({"check": m.CHECK, "verdict": "error", "affected": None, "total": None,
                             "detail": str(e).splitlines()[0][:200]})
+    for r in results:
+        r["id"] = CHECK_IDS.get(r["check"], "")
+    results.sort(key=lambda r: ("FCDVEHG".find(r["id"][:1]) if r["id"] else 9,
+                                int(r["id"][1:]) if r["id"][1:].isdigit() else 0, r["check"]))
     if a.json:
         json.dump({"dataset": name, "lineage": lineage(cols), "mapped": mapped, "results": results},
                   sys.stdout, indent=1, default=str)
@@ -426,7 +450,7 @@ def main():
     print(f"dataset: {name}\nlineage: {lineage(cols)}\nmapped:  {len(mapped)}/{len(COLUMNS)} columns")
     for r in results:
         aff = "" if r["affected"] is None else f"{r['affected']}/{r['total']}"
-        print(f"  {r['verdict']:<6} {r['check']:<24} {aff:<20} {r['detail'] or ''}")
+        print(f"  {r['id']:<4} {r['verdict']:<6} {r['check']:<24} {aff:<20} {r['detail'] or ''}")
 
 
 if __name__ == "__main__":

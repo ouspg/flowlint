@@ -9,7 +9,7 @@
 --                 address pair (CICFlowMeter makes non-first fragments their own flow)
 --   routing       OSPF/VRRP/PIM multicast (224.0.0.5/6/13/18, ff02::5/6/d), or protocol 89/112/103
 --   mld           IPv6 multicast to ff02::1/::16 with protocol 0 (ICMPv6 behind hop-by-hop)
---   garbage       IPv4 frames read as IPv6 (see 11_ipv4_as_ipv6), or ARP read as IPv4:
+--   garbage       IPv4 frames read as IPv6 (see E3 ipv4_frames_as_ipv6), or ARP read as IPv4:
 --                 8.6.0.1 -> 8.0.6.4 is the ARP header (ethertype 0806, htype 1,
 --                 ptype 0800, lengths 6/4) taken as addresses (CIC-IDS2017)
 --   other         anything else not TCP/UDP/ICMP/ICMPv6/IGMP/SCTP
