@@ -68,7 +68,9 @@ def typed_reader(path):
         return f"read_parquet('{p}', union_by_name = true)"
     if p.endswith(".log") or p.endswith(".log.gz"):
         return f"read_json('{p}', format = 'newline_delimited', union_by_name = true)"
-    return f"read_csv('{p}', union_by_name = true, sample_size = 20000, ignore_errors = true)"
+    # strict_mode off and null_padding: CSE-CIC-IDS2018's Tuesday file mixes line endings.
+    return (f"read_csv('{p}', union_by_name = true, sample_size = 20000, ignore_errors = true, "
+            f"null_padding = true, strict_mode = false)")
 
 
 def reader(path):

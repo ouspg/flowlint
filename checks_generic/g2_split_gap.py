@@ -31,7 +31,7 @@ def run(con):
     def print(*a, **k):  # the script's report lines become the check's detail
         out.append(" ".join(str(x) for x in a))
 
-    con.execute("create or replace temp table t as select * from rawt")
+    con.execute("create or replace temp view t as select * from rawt")
     cols = [(c, ty) for c, ty, *_ in con.execute("describe t").fetchall()]
     n = con.execute("select count(*) from t").fetchone()[0]
     num_t = r'(BIG|SMALL|TINY|U)?INT|DOUBLE|FLOAT|DECIMAL|HUGEINT'

@@ -44,10 +44,10 @@ def run(con):
         """A flow-total column matching FLOW, else the sum of the two directional columns matching PAIR."""
         for c in cols:
             if re.fullmatch(flow, squash(c)):
-                return f'"{c}"', [c]
+                return f'try_cast("{c}" as double)', [c]
         d = [c for c in cols if re.fullmatch(pair, squash(c))]
         if len(d) == 2:
-            return f'("{d[0]}" + "{d[1]}")', d
+            return f'(try_cast("{d[0]}" as double) + try_cast("{d[1]}" as double))', d
         return None, d
 
 
