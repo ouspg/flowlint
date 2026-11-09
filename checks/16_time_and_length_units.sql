@@ -19,11 +19,15 @@ with two as (select flow_iat_max x, duration_us d from f where flow_iat_max > 0
              union all
              select flow_iat_min, duration_us from f where flow_iat_min > 0),
 tcp as (select pkt_len_min m, coalesce(v6, false) v6 from f where proto = 6 and pkt_len_min is not null),
-fam as (select v6, count(*) nt, avg((m = 0)::int) zero_min, quantile_cont(m, 0.01) p01 from tcp group by v6),
-len as (select v6, nt, case when nt < 100 then null
+-- IPv6 headers are 20 bytes longer: a bare TCP segment is 60 bytes at the IP layer and 74 as a frame.
+fam as (select v6, case when v6 then 20 else 0 end h, count(*) nt, avg((m = 0)::int) zero_min, quantile_cont(m, 0.01) p01 from tcp group by v6),
+len as (select v6, nt,
+         case when nt < 100 then null when zero_min > 0.05 then 'payload' when p01 >= 54 + h then 'frame'
+              when p01 >= 40 + h then 'ip' when p01 >= 20 then 'payload+tcp' else 'unclear' end k,
+         case when nt < 100 then null
              when zero_min > 0.05 then printf('payload bytes (minimum 0 on %.0f%% of TCP rows; Java CICFlowMeter-like)', 100 * zero_min)
-             when p01 >= 54 then printf('whole frames, 1st percentile of TCP minimum %d bytes (Python-port-like)', p01::int)
-             when p01 >= 40 then printf('IP lengths, 1st percentile of TCP minimum %d bytes (Huang et al.''s packet-length fix)', p01::int)
+             when p01 >= 54 + h then printf('whole frames, 1st percentile of TCP minimum %d bytes (Python-port-like)', p01::int)
+             when p01 >= 40 + h then printf('IP lengths, 1st percentile of TCP minimum %d bytes (Huang et al.''s packet-length fix)', p01::int)
              when p01 >= 20 then printf('payload plus TCP header, 1st percentile of TCP minimum %d bytes', p01::int)
              else printf('unclear (TCP minimum 0 on %.1f%%, 1st percentile %d)', 100 * zero_min, p01::int) end d from fam),
 v as (select (select count(*) from two) n2,
@@ -33,7 +37,9 @@ v as (select (select count(*) from two) n2,
              (select median(d) from two) med_d,
              (select coalesce(sum(nt), 0) from len) nt,
              (select d from len where not v6) d4,
-             (select d from len where v6) d6)
+             (select d from len where v6) d6,
+             (select k from len where not v6) k4,
+             (select k from len where v6) k6)
 select 'time_and_length_units',
        case when n2 < 100 and nt < 100 then 'n/a' else 'info' end,
        null, n2 + nt,
@@ -46,6 +52,6 @@ select 'time_and_length_units',
               case when d4 is null and d6 is null then 'too few TCP rows'
                    when d6 is null then d4
                    when d4 is null then 'IPv6: ' || d6
-                   when d4 = d6 then d4
+                   when k4 = k6 then 'IPv4: ' || d4 || '; IPv6: ' || d6
                    else 'IPv4: ' || d4 || '; IPv6: ' || d6 || ' (the families differ)' end)
 from v;
