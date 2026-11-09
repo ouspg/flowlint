@@ -11,7 +11,8 @@ and role flips break the pairing (197 such rows in a correct extractor's MAWI
 output). The columns are found by name: flow totals where the extractor has
 them, otherwise the sum of the two directions. Prints the columns, the count of
 handshake-only rows with an ECN flag, the violations and a verdict: fire when at
-least 10% of those rows (and at least 5) violate the rule.
+least 10% of those rows (and at least 5) violate the rule; info when fewer do,
+a deviation worth a look (a crafted packet, say), not an extractor fault.
 """
 
 import re
@@ -77,7 +78,9 @@ def run(con):
     # A swap shows on a large share of the rows (zeek-flowmeter 047f297: 97 of 247 on the
     # MAWI slice); a crafted packet (a SYN with CWR and URG but no ECE, as scanners send)
     # shows on a handful, as one row of 441,174 in Liu et al.'s CSE-CIC-IDS2018.
-    verdict = "n/a" if ecn == 0 else "fire" if bad >= max(5, 0.1 * ecn) else "clean"
+    # Below the threshold, any violation is a deviation worth a look (info), not a fault.
+    verdict = ("n/a" if ecn == 0 else "fire" if bad >= max(5, 0.1 * ecn)
+               else "info" if bad else "clean")
     print(f"  verdict: {verdict}")
     return _result(out)
 
