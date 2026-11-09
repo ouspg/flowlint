@@ -10,7 +10,8 @@ connection without a matching ECE in the same direction, and mid-stream starts
 and role flips break the pairing (197 such rows in a correct extractor's MAWI
 output). The columns are found by name: flow totals where the extractor has
 them, otherwise the sum of the two directions. Prints the columns, the count of
-handshake-only rows with an ECN flag, the violations and a verdict.
+handshake-only rows with an ECN flag, the violations and a verdict: fire when at
+least 10% of those rows (and at least 5) violate the rule.
 """
 
 import re
@@ -73,7 +74,10 @@ def run(con):
     if bad:
         print("  examples (syn, pkts, cwr, ece):", con.execute(f"""select {syn}, {pk}, {cwr}, {ece} from t {tcp}
             {'and' if tcp else 'where'} {syn} = {pk} and {pk} > 0 and {cwr} > {ece} limit 3""").fetchall())
-    verdict = "n/a" if ecn == 0 else "fire" if bad else "clean"
+    # A swap shows on a large share of the rows (zeek-flowmeter 047f297: 97 of 247 on the
+    # MAWI slice); a crafted packet (a SYN with CWR and URG but no ECE, as scanners send)
+    # shows on a handful, as one row of 441,174 in Liu et al.'s CSE-CIC-IDS2018.
+    verdict = "n/a" if ecn == 0 else "fire" if bad >= max(5, 0.1 * ecn) else "clean"
     print(f"  verdict: {verdict}")
     return _result(out)
 
