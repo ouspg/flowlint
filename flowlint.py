@@ -12,6 +12,7 @@ a check whose columns are missing reports n/a.
 """
 import os
 import argparse
+import importlib.util
 import glob
 import gzip
 import json
@@ -58,6 +59,16 @@ COLUMNS = {
 
 def squash(name):
     return re.sub(r"[\s_./]", "", name.strip().lower())
+
+
+def typed_reader(path):
+    """As the generic checks read their input: column types sniffed, not all text."""
+    p = str(path)
+    if p.endswith(".parquet") or "*.parquet" in p:
+        return f"read_parquet('{p}', union_by_name = true)"
+    if p.endswith(".log") or p.endswith(".log.gz"):
+        return f"read_json('{p}', format = 'newline_delimited', union_by_name = true)"
+    return f"read_csv('{p}', union_by_name = true, sample_size = 20000, ignore_errors = true)"
 
 
 def reader(path):
@@ -186,10 +197,57 @@ def post_tools(con, sources, cols, mapped):
         con.execute("insert into numfmt " + " union all ".join(parts))
 
 
+# Flow::Meter (native Zeek plugin) joined to conn.log: its fm.* columns as
+# zeek-flowmeter's, so the zeek-flowmeter mapping and checks apply. Times stay in
+# seconds in the plugin and are microseconds in zeek-flowmeter (IAT, active, idle);
+# rates are 0 when the duration is 0 and use |duration| otherwise, as zeek-flowmeter's.
+FLOWMETER_AS_ZFM = {
+    "fwd_pkts_tot": '"fm.orig_pkts"',
+    "bwd_pkts_tot": '"fm.resp_pkts"',
+    "flow_duration": 'coalesce("fm.duration", 0)',
+    "flow_SYN_flag_count": '"fm.orig_syn" + "fm.resp_syn"',
+    "flow_FIN_flag_count": '"fm.orig_fin" + "fm.resp_fin"',
+    "flow_RST_flag_count": '"fm.orig_rst" + "fm.resp_rst"',
+    "flow_ACK_flag_count": '"fm.orig_ack" + "fm.resp_ack"',
+    "flow_CWR_flag_count": '"fm.orig_cwr" + "fm.resp_cwr"',
+    "flow_ECE_flag_count": '"fm.orig_ece" + "fm.resp_ece"',
+    "fwd_init_window_size": '"fm.orig_init_win"',
+    "bwd_init_window_size": '"fm.resp_init_win"',
+    "flow_pkts_payload.max": 'greatest("fm.orig_pay_max", "fm.resp_pay_max")',
+    "flow_pkts_payload.min": 'least("fm.orig_pay_min", "fm.resp_pay_min")',
+    "fwd_header_size_tot": '"fm.orig_header"',
+    "flow_iat.avg": '"fm.iat_mean" * 1e6',
+    "flow_iat.max": '"fm.iat_max" * 1e6',
+    "flow_iat.min": '"fm.iat_min" * 1e6',
+    "idle.min": '"fm.idle_min" * 1e6',
+    "active.max": '"fm.active_max" * 1e6',
+    "flow_pkts_per_sec": 'case when coalesce("fm.duration", 0) <> 0 then ("fm.orig_pkts" + "fm.resp_pkts") / abs("fm.duration") else 0 end',
+    "payload_bytes_per_second": 'case when coalesce("fm.duration", 0) <> 0 then ("fm.orig_payload" + "fm.resp_payload") / abs("fm.duration") else 0 end',
+}
+
+
+def flowmeter(cols):
+    """Flow::Meter output: flowmeter.log joined to conn.log by zfm_join.py."""
+    return {"fm.orig_pkts", "fm.iat_total", "fm.active_n"} <= set(cols)
+
+
 def build_view(con, sources):
     con.execute("create or replace view raw as " +
                 " union all by name ".join(f"select * from {reader(s)}" for s in sources))
     cols = [r[0] for r in con.execute("describe raw").fetchall()]
+    # rawt: the same rows with sniffed column types, for the generic checks.
+    con.execute("create or replace view rawt as " +
+                " union all by name ".join(f"select * from {typed_reader(s)}" for s in sources))
+    if flowmeter(cols):
+        have = set(cols)
+        extra = ", ".join(f'{e} as "{n}"' for n, e in FLOWMETER_AS_ZFM.items()
+                          if n not in have and all(f'"{c}"' not in e or c in have
+                                                   for c in re.findall(r'"([^"]+)"', e)))
+        con.execute("create or replace view raw_fm as " +
+                    " union all by name ".join(f"select * from {reader(s)}" for s in sources))
+        con.execute(f"create or replace view raw as select *, {extra} from raw_fm")
+        con.execute("create or replace view rawt as select * from raw")
+        cols = [r[0] for r in con.execute("describe raw").fetchall()]
     by_squash = {squash(c): c for c in cols}
     mapped = {}
     for norm, cands in COLUMNS.items():
@@ -270,6 +328,8 @@ def zfm(cols):
 
 def lineage(cols):
     s = {squash(c) for c in cols}
+    if flowmeter(cols):
+        return "Flow::Meter (native Zeek plugin with zeek-flowmeter's features)"
     if zfm(cols):
         return "zeek-flowmeter (CICFlowMeter features computed in Zeek)"
     if {"uid", "history", "connstate"} <= s:
@@ -345,6 +405,17 @@ def main():
             results.append({"check": sql.stem, "verdict": "n/a" if skip else "error", "affected": None,
                             "total": None, "detail": "lineage is not CICFlowMeter" if skip
                             else str(e).splitlines()[0][:200]})
+    # Generic checks (v4): Python modules that find their columns by value and name,
+    # independent of the lineage, so they run on every input (checks_generic/).
+    for mod in sorted((HERE / "checks_generic").glob("g*.py")):
+        spec = importlib.util.spec_from_file_location(mod.stem, mod)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        try:
+            results.extend(m.run(con))
+        except duckdb.Error as e:
+            results.append({"check": m.CHECK, "verdict": "error", "affected": None, "total": None,
+                            "detail": str(e).splitlines()[0][:200]})
     if a.json:
         json.dump({"dataset": name, "lineage": lineage(cols), "mapped": mapped, "results": results},
                   sys.stdout, indent=1, default=str)

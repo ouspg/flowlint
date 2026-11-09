@@ -1,0 +1,67 @@
+"""Exploratory: one generic check for swapped or miscounted ECN flag columns.
+
+    ecn_order.py NAME GLOB
+
+In a TCP connection that is only a handshake (every packet a SYN or SYN-ACK),
+each CWR comes with an ECE: an ECN-setup SYN carries both, an ECN-setup SYN-ACK
+carries ECE alone. So on those rows the CWR count cannot exceed the ECE count.
+Rows with any other packet are left out, since a sender sets CWR later in a
+connection without a matching ECE in the same direction, and mid-stream starts
+and role flips break the pairing (197 such rows in a correct extractor's MAWI
+output). The columns are found by name: flow totals where the extractor has
+them, otherwise the sum of the two directions. Prints the columns, the count of
+handshake-only rows with an ECN flag, the violations and a verdict.
+"""
+import re
+import sys
+
+import duckdb
+
+name, src = sys.argv[1:3]
+con = duckdb.connect()
+con.execute("set memory_limit='8GB'")
+rd = (f"read_parquet('{src}', union_by_name=true)" if src.endswith('.parquet')
+      else f"read_csv('{src}', union_by_name=true, sample_size=20000, ignore_errors=true)")
+con.execute(f"create view t as select * from {rd}")
+cols = [c for (c, *_) in con.execute("describe t").fetchall()]
+
+
+def squash(c):
+    return re.sub(r"[\s_./]", "", c.lower())
+
+
+def find(flow, pair):
+    """A flow-total column matching FLOW, else the sum of the two directional columns matching PAIR."""
+    for c in cols:
+        if re.fullmatch(flow, squash(c)):
+            return f'"{c}"', [c]
+    d = [c for c in cols if re.fullmatch(pair, squash(c))]
+    if len(d) == 2:
+        return f'("{d[0]}" + "{d[1]}")', d
+    return None, d
+
+
+cwr, cc = find(r"(flow)?(cwr|cwe)(flag)?(count|counts|cnt)|bidirectionalcwrpackets",
+               r"fm(orig|resp)cwr|(fwd|bwd)cwr(flag)?(count|counts|cnt)")
+ece, ec = find(r"(flow)?ece(flag)?(count|counts|cnt)|bidirectionalecepackets",
+               r"fm(orig|resp)ece|(fwd|bwd)ece(flag)?(count|counts|cnt)")
+syn, sc = find(r"(flow)?syn(flag)?(count|counts|cnt)|bidirectionalsynpackets",
+               r"fm(orig|resp)syn|(fwd|bwd)syn(flag)?(count|counts|cnt)")
+pk, pc = find(r"bidirectionalpackets",
+              r"fm(orig|resp)pkts|(tot|total)?(fwd|bwd|backward)(pkts|packets?)(tot|cnt|count)?|(fwd|bwd)pktcnt")
+if not all((cwr, ece, syn, pk)):
+    print(f"{name}: n/a (columns cwr {cc} ece {ec} syn {sc} pkts {pc})"); sys.exit()
+print(f"{name}: cwr {cc}, ece {ec}, syn {sc}, pkts {pc}")
+tcp = ""
+pcol = next((c for c in cols if squash(c) in ("protocol", "proto", "ipprot")), None)
+if pcol:
+    tcp = f"""where coalesce(try_cast("{pcol}" as bigint) = 6, lower("{pcol}"::varchar) = 'tcp')"""
+n, hs, ecn, bad = con.execute(f"""select count(*), count(*) filter (where {syn} = {pk} and {pk} > 0),
+    count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} + {ece} > 0),
+    count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} > {ece}) from t {tcp}""").fetchone()
+print(f"  {n} {'TCP ' if tcp else ''}rows, {hs} handshake-only, {ecn} of them with ECN flags, {bad} with CWR > ECE")
+if bad:
+    print("  examples (syn, pkts, cwr, ece):", con.execute(f"""select {syn}, {pk}, {cwr}, {ece} from t {tcp}
+        {'and' if tcp else 'where'} {syn} = {pk} and {pk} > 0 and {cwr} > {ece} limit 3""").fetchall())
+verdict = "n/a" if ecn == 0 else "fire" if bad else "clean"
+print(f"  verdict: {verdict}")

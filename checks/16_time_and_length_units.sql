@@ -12,18 +12,28 @@
 --   is 40 bytes); the Python ports use the whole frame (54+ bytes).
 -- A dataset whose fingerprint does not match the tool it names was made with
 -- something else, or post-processed.
+-- v4: lengths are fingerprinted per address family. LSPR's fork counts the TCP
+-- header in IPv4 packet lengths (minimum 20 or 32 bytes) and not in IPv6 ones
+-- (minimum 0), and the pooled fingerprint called that mix unclear.
 with two as (select flow_iat_max x, duration_us d from f where flow_iat_max > 0
              union all
              select flow_iat_min, duration_us from f where flow_iat_min > 0),
-tcp as (select pkt_len_min m from f where proto = 6 and pkt_len_min is not null),
+tcp as (select pkt_len_min m, coalesce(v6, false) v6 from f where proto = 6 and pkt_len_min is not null),
+fam as (select v6, count(*) nt, avg((m = 0)::int) zero_min, quantile_cont(m, 0.01) p01 from tcp group by v6),
+len as (select v6, nt, case when nt < 100 then null
+             when zero_min > 0.05 then printf('payload bytes (minimum 0 on %.0f%% of TCP rows; Java CICFlowMeter-like)', 100 * zero_min)
+             when p01 >= 54 then printf('whole frames, 1st percentile of TCP minimum %d bytes (Python-port-like)', p01::int)
+             when p01 >= 40 then printf('IP lengths, 1st percentile of TCP minimum %d bytes (Huang et al.''s packet-length fix)', p01::int)
+             when p01 >= 20 then printf('payload plus TCP header, 1st percentile of TCP minimum %d bytes', p01::int)
+             else printf('unclear (TCP minimum 0 on %.1f%%, 1st percentile %d)', 100 * zero_min, p01::int) end d from fam),
 v as (select (select count(*) from two) n2,
              (select avg((x <> floor(x))::int) from two) frac,
              (select avg((abs(x / 0.2384185791015625 - round(x / 0.2384185791015625)) < 1e-6
                           and x <> floor(x))::int) from two) f64,
              (select median(d) from two) med_d,
-             (select count(*) from tcp) nt,
-             (select avg((m = 0)::int) from tcp) zero_min,
-             (select quantile_cont(m, 0.01) from tcp) p01)
+             (select coalesce(sum(nt), 0) from len) nt,
+             (select d from len where not v6) d4,
+             (select d from len where v6) d6)
 select 'time_and_length_units',
        case when n2 < 100 and nt < 100 then 'n/a' else 'info' end,
        null, n2 + nt,
@@ -33,9 +43,9 @@ select 'time_and_length_units',
                    when f64 > 0.5 then printf('gaps are multiples of 2^-22 s on %.0f%% of single gaps: subtracted float epoch seconds (an extractor that keeps packet times as doubles, such as the scapy port or Zeek; Java CICFlowMeter keeps integer microseconds)', 100 * f64)
                    when frac > 0.5 then printf('fractional microseconds on %.0f%% of single gaps (float-time implementation, not Java CICFlowMeter)', 100 * frac)
                    else printf('whole microseconds (%.1f%% fractional; Java CICFlowMeter-like)', 100 * frac) end,
-              case when nt < 100 then 'too few TCP rows'
-                   when zero_min > 0.05 then printf('payload bytes (minimum 0 on %.0f%% of TCP rows; Java CICFlowMeter-like)', 100 * zero_min)
-                   when p01 >= 54 then printf('whole frames, 1st percentile of TCP minimum %d bytes (Python-port-like)', p01::int)
-                   when p01 >= 40 then printf('IP lengths, 1st percentile of TCP minimum %d bytes (Huang et al.''s packet-length fix)', p01::int)
-                   else printf('unclear (TCP minimum 0 on %.1f%%, 1st percentile %d)', 100 * zero_min, p01::int) end)
+              case when d4 is null and d6 is null then 'too few TCP rows'
+                   when d6 is null then d4
+                   when d4 is null then 'IPv6: ' || d6
+                   when d4 = d6 then d4
+                   else 'IPv4: ' || d4 || '; IPv6: ' || d6 || ' (the families differ)' end)
 from v;

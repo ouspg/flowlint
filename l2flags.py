@@ -9,6 +9,8 @@ row the way the aggregate checks count it:
 
   appendix       TCP, <= 4 packets, not the first flow on its undirected 5-tuple, and
                  no SYN (any SYN count where the counter is broken) - split_after_first_fin
+  appendix_5s    appendix, and the row starts within 5 s of the end of the previous row on
+                 its 5-tuple (v4; the later rows of slow connections are no appendices)
   continuation   TCP, the previous flow on the 5-tuple ran the full flow timeout and this
                  one starts within 2 s of it, no SYN (timing alone where broken) - timeout_splits
   zero_dur_rate  duration 0 and a NaN or infinite rate - infinite_rates
@@ -141,11 +143,15 @@ w as (
       lag(duration_us) over (partition by k, proto = 6 order by ts, duration_us desc, rh) end pdur,
     case when proto = 6 and ts is not null then
       lag(ts) over (partition by k, proto = 6 order by ts, duration_us desc, rh) end pts,
+    case when proto = 6 and ts is not null then
+      lag(ts + duration_us / 1e6) over (partition by k, proto = 6 order by ts, pkts desc, duration_us desc, rh) end pend,
     row_number() over (partition by rh order by rid) dn
   from b)
 select label, ts, proto, src_ip, dst_ip, v6,
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
            and ((select broken from tcp) or syn = 0), false) appendix,
+  coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
+           and ((select broken from tcp) or syn = 0) and ts - pend <= 5, false) appendix_5s,
   coalesce(proto = 6 and (select cap from tcp) >= 10 and src_ip is not null
            and pdur / 1e6 >= 0.98 * (select cap from tcp)
            and ts - pts between (select cap from tcp) - 2 and (select cap from tcp) + 2
@@ -161,10 +167,10 @@ select label, ts, proto, src_ip, dst_ip, v6,
            and coalesce(fwd_init_win, 0) <= 0 and coalesce(bwd_init_win, 0) <= 0 and syn is not null, false) v6_zero_flags
 from w""")
 
-FLAGS = ["appendix", "continuation", "zero_dur_rate", "duplicate", "proto0", "oversized", "v6_zero_flags", "iat_ts"]
+FLAGS = ["appendix", "appendix_5s", "continuation", "zero_dur_rate", "duplicate", "proto0", "oversized", "v6_zero_flags", "iat_ts"]
 # TCP-only artifacts are counted over each label's TCP rows, so that a label without
 # TCP (a UDP flood) does not come out at 0% merely for having no TCP.
-SCOPE = {"appendix": "proto = 6", "continuation": "proto = 6", "v6_zero_flags": "proto = 6"}
+SCOPE = {"appendix": "proto = 6", "appendix_5s": "proto = 6", "continuation": "proto = 6", "v6_zero_flags": "proto = 6"}
 n = con.execute("select count(*) from fl").fetchone()[0]
 labels = con.execute("select coalesce(label, '(none)'), count(*) from fl group by 1 order by 2 desc").fetchall()
 print(f"rows {n:,}; labels {len(labels)}: " + ", ".join(f"{l} {c:,}" for l, c in labels[:12])
