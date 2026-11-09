@@ -54,6 +54,8 @@ ap.add_argument("--label-expr", default=None,
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
 ap.add_argument("--rt-list", default=None)
 ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (e.g., all_rt_ips)")
+ap.add_argument("--dump", default=None,
+                help="also write every row's key fields and flags to this parquet file (registration 5, part B)")
 ap.add_argument("--memory-limit", default="8GB")
 ap.add_argument("--temp-dir", default=None, help="DuckDB spill directory")
 ap.add_argument("--hide-addresses", action="store_true",
@@ -147,7 +149,7 @@ w as (
       lag(ts + duration_us / 1e6) over (partition by k, proto = 6 order by ts, pkts desc, duration_us desc, rh) end pend,
     row_number() over (partition by rh order by rid) dn
   from b)
-select label, ts, proto, src_ip, dst_ip, v6,
+select label, ts, proto, src_ip, dst_ip, v6, src_port, dst_port, duration_us, pkts,
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
            and ((select broken from tcp) or syn = 0), false) appendix,
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
@@ -167,6 +169,8 @@ select label, ts, proto, src_ip, dst_ip, v6,
            and coalesce(fwd_init_win, 0) <= 0 and coalesce(bwd_init_win, 0) <= 0 and syn is not null, false) v6_zero_flags
 from w""")
 
+if a.dump:
+    con.execute(f"copy fl to '{a.dump}' (format parquet)")
 FLAGS = ["appendix", "appendix_5s", "continuation", "zero_dur_rate", "duplicate", "proto0", "oversized", "v6_zero_flags", "iat_ts"]
 # TCP-only artifacts are counted over each label's TCP rows, so that a label without
 # TCP (a UDP flood) does not come out at 0% merely for having no TCP.
