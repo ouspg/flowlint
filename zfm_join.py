@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Join zeek-flowmeter's flowmeter.log to Zeek's conn.log on uid, for flowlint.
+"""Join zeek-flowmeter's or Flow::Meter's flowmeter.log to Zeek's conn.log on uid, for flowlint.
 
     zfm_join.py CONN_LOG FLOWMETER_LOG OUT.parquet
 
@@ -31,7 +31,10 @@ def main():
     con.execute(f"create view c as select * from {read(conn)}")
     con.execute(f"create view m as select * from {read(fm)}")
     # conn.log's own counters keep their names; flowmeter's columns are distinct.
-    con.execute(f"copy (select c.*, m.* exclude (uid) from c join m using (uid)) to '{out}' (format parquet)")
+    # Flow::Meter's log repeats conn.log's ts; one copy, or it reads as a feature.
+    mcols = [r[0] for r in con.execute("describe m").fetchall()]
+    drop = ", ".join(c for c in ("uid", "ts") if c in mcols)
+    con.execute(f"copy (select c.*, m.* exclude ({drop}) from c join m using (uid)) to '{out}' (format parquet)")
     n_c, n_m, n = con.execute(f"select (select count(*) from c), (select count(*) from m), "
                               f"(select count(*) from read_parquet('{out}'))").fetchone()
     print(f"conn.log {n_c} rows, flowmeter.log {n_m} rows, joined {n}", file=sys.stderr)
