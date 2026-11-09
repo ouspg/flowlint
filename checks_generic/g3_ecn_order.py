@@ -42,15 +42,28 @@ def run(con):
         return re.sub(r"[\s_./]", "", c.lower())
 
 
+    def alternatives(pattern):
+        """PATTERN split at its top-level |."""
+        parts, depth, start = [], 0, 0
+        for i, ch in enumerate(pattern):
+            depth += {"(": 1, ")": -1}.get(ch, 0)
+            if ch == "|" and depth == 0:
+                parts.append(pattern[start:i]); start = i + 1
+        return parts + [pattern[start:]]
+
+
     def find(flow, pair):
-        """A flow-total column matching FLOW, else the sum of the two directional columns matching PAIR."""
+        """A flow-total column matching FLOW, else the sum of the two directional columns matching PAIR.
+        PAIR's alternatives are tried in turn, so a view with two namings (Flow::Meter's fm.* and
+        their zeek-flowmeter names) still yields one pair."""
         for c in cols:
             if re.fullmatch(flow, squash(c)):
                 return f'try_cast("{c}" as double)', [c]
-        d = [c for c in cols if re.fullmatch(pair, squash(c))]
-        if len(d) == 2:
-            return f'(try_cast("{d[0]}" as double) + try_cast("{d[1]}" as double))', d
-        return None, d
+        for alt in alternatives(pair):
+            d = [c for c in cols if re.fullmatch(alt, squash(c))]
+            if len(d) == 2:
+                return f'(try_cast("{d[0]}" as double) + try_cast("{d[1]}" as double))', d
+        return None, [c for c in cols if re.fullmatch(pair, squash(c))]
 
 
     cwr, cc = find(r"(flow)?(cwr|cwe)(flag)?(count|counts|cnt)|bidirectionalcwrpackets",
