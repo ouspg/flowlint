@@ -90,7 +90,13 @@ def run(con):
     if ec:  # an end time in the start column's unit: express it as a duration in seconds
         sc = re.search(r'"([^"]+)"', start).group(1)
         dc = [f'{ec[0]}"::double - "{sc}']
-    con.execute(f"""create or replace temp table k as select
+    # v4.1: a row that starts with a SYN is a new attempt (a retry after a rejected one), not a piece
+    sync = [c for c, ty in cols if re.search(r'syn', c, re.I) and not re.search(r'fwd|bwd|src2dst|dst2src', c, re.I)
+            and re.match(num_t, ty)]
+    hist = [c for c, ty in cols if c.lower() == 'history' and ty == 'VARCHAR']
+    syn = (f'coalesce("{sync[0]}", 0) > 0' if sync else
+           f"regexp_matches(coalesce(\"{hist[0]}\", ''), '^\\^?S')" if hist else 'false')
+    con.execute(f"""create or replace temp table k as select {syn} syn,
         least(\"{sa}\"::varchar || ':' || \"{sp}\", \"{da}\"::varchar || ':' || \"{dp}\") a,
         greatest(\"{sa}\"::varchar || ':' || \"{sp}\", \"{da}\"::varchar || ':' || \"{dp}\") b,
         {start} s, {f'"{dc[0]}"::double' if dc else 'null'} d
@@ -110,8 +116,8 @@ def run(con):
     con.execute(f"""create or replace temp table g as select *, s - lag(s + coalesce(d, 0) / {unit}) over (partition by a, b order by s, d) g,
         lag(coalesce(d, 0) / {unit}) over (partition by a, b order by s, d) pd from k""")
     h = con.execute(f"""select count(*), count(g),
-        count(*) filter (where g between -0.001 - {tol} and 0.01 + {tol}),
-        count(*) filter (where g > 0.01 + {tol} and g <= 0.1 + {tol}),
+        count(*) filter (where g between -0.001 - {tol} and 0.01 + {tol} and not syn),
+        count(*) filter (where g > 0.01 + {tol} and g <= 0.1 + {tol} and not syn),
         count(*) filter (where g > 0.1 + {tol} and g <= 1 + {tol}),
         count(*) filter (where g > 1 + {tol} and g <= 5 + {tol}),
         count(*) filter (where g > 5 + {tol} and g <= 120),
@@ -120,7 +126,9 @@ def run(con):
     tcp, rep, g10ms, g100ms, g1s, g5s, g2m, glong = h
     cont = g10ms + g100ms
     # timeout cuts: continuations whose previous row lasted the most common long duration (the flow timeout)
-    near = f"g between -0.001 - {tol} and 0.1 + {tol}"
+    near = f"g between -0.001 - {tol} and 0.1 + {tol} and not syn"
+    nsyn = con.execute(f"select count(*) from g where g between -0.001 - {tol} and 0.1 + {tol} and syn").fetchone()[0]
+    print(f"    rows within 0.1 s that start with a SYN (attempts, not pieces; v4.1): {nsyn}, SYN from {sync[0] if sync else hist[0] if hist else 'none'}")
     r = con.execute(f"select round(pd) r from g where {near} and pd >= 10 group by r order by count(*) desc limit 1").fetchone()
     tmo = con.execute(f"select count(*) from g where {near} and pd between {r[0]} * 0.97 and {r[0]} + 1").fetchone()[0] if r else 0
     # splits at the next packet pile up within 10 ms; a reused port spreads out
