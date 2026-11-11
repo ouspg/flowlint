@@ -112,6 +112,10 @@ def run(con):
             for c in num:
                 if c == fp or not re.search(r'fwd', c, re.I) or not re.search(r'head|hdr', c, re.I):
                     continue
+                # v4.1: totals only; a minimum or mean divided by the packet count is no per-packet
+                # constant (H+ on CIC-IDS2017: an 8-byte minimum over 88 multicast packets)
+                if re.search(r'min|max|mean|avg|std|var', c, re.I):
+                    continue
                 r = con.execute(f"""select
                     mode(round(\"{c}\" / \"{fp}\", 2)) filter (where contains(\"{addr}\", ':')),
                     mode(round(\"{c}\" / \"{fp}\", 2)) filter (where not contains(\"{addr}\", ':'))
