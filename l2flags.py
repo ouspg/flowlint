@@ -52,8 +52,11 @@ ap.add_argument("--label-from-file", default=None)
 ap.add_argument("--label-expr", default=None,
                 help="SQL over the raw columns for the label (Liu et al.: 'Attempted' rows as BENIGN)")
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
-ap.add_argument("--rt-list", default=None)
-ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (e.g., all_rt_ips)")
+ap.add_argument("--rt-list", default=None, metavar="FILE",
+                help="label rows by address instead of a label column: 'red team' when either endpoint "
+                     "is in FILE (one address or CIDR per line, or YAML), 'other' otherwise; needs firru")
+ap.add_argument("--rt-key", default=None, metavar="KEY",
+                help="with a YAML --rt-list, the key whose list holds the addresses")
 ap.add_argument("--dump", default=None,
                 help="also write every row's key fields and flags to this parquet file (registration 5, part B)")
 ap.add_argument("--memory-limit", default="8GB")
