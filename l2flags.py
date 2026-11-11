@@ -150,6 +150,7 @@ w as (
     row_number() over (partition by rh order by rid) dn
   from b)
 select label, ts, proto, src_ip, dst_ip, v6, src_port, dst_port, duration_us, pkts,
+  pkt_len_max,  -- v4.1: kept for the dump (oversized frames: offload multiples of the MSS or a jumbo MTU)
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
            and ((select broken from tcp) or syn = 0), false) appendix,
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
