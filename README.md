@@ -64,7 +64,7 @@ is in `checks/` (`checks_zeek/` for Zeek logs), the generic checks are Python mo
 `checks_generic/`, and `CHECK_IDS.md` maps the identifiers. Checks that assume CICFlowMeter's
 column meanings return `n/a` on other extractors' output.
 
-### The checks in v4.0
+### The checks
 
 | ID | Check | What it finds |
 |---|---|---|
@@ -115,13 +115,11 @@ check tells it from real traffic.
 A fired check says the fault is in the file. Whether it matters for a given use is a second
 question. `l2flags.py` flags each row the way the aggregate checks count it and compares the
 flags with the dataset's labels, so a user can see whether the faulty rows follow the attack
-classes. Without labels, `--rt-list FILE` takes the label from an address list instead, such as
-an exercise's red-team hosts. A row is "red team" if either endpoint is in the list, and
-neither the list nor any address is printed. That tests whether the extractor's artifacts mark
-one party's traffic. On `master` the list is read with firru's loader (`--firru DIR`). The
-`v4.1` branch reads a plain list of addresses and CIDRs itself. `bmatch.py` scores a row flag against Zeek's connections for
-the same captures.
-`explore/` holds one-off analyses that were not part of any registered evaluation.
+classes. Without labels, `--rt-list FILE` takes the label from an address list instead, such as an
+exercise's red-team hosts: a plain list of addresses and CIDRs, or YAML with `--rt-key` naming
+the list. A row is "red team" if either endpoint is in the list, and neither the list nor any
+address is printed. That tests whether the extractor's artifacts mark one party's traffic.
+`bmatch.py` scores a row flag against Zeek's connections for the same captures. `explore/` holds one-off analyses that were not part of any registered evaluation.
 
 ## Versions and registrations
 
@@ -137,8 +135,9 @@ release changed.
 | `v3-ntl` | [osf.io/r94pw](https://osf.io/r94pw) | BCCC-CIC-IDS2017 (NTLFlowLyzer) |
 | `v4.0` | [osf.io/tbrxe](https://osf.io/tbrxe) | CIC-IDS2017 captures re-extracted, BCCC-CSE-CIC-IDS2018, HIKARI-2021 |
 
-`master` is v4.0, the version the paper reports. The `v4.1` branch holds the fixes made after
-osf.io/tbrxe, which were not registered.
+The paper reports tag `v4.0`. `master` is the current version: tag `v4.1` added the fixes
+found by osf.io/tbrxe, which were not registered. Its verdict changes against v4.0 are listed
+in flowlint-repro (`reports/v4.1/verdict-diff-vs-v4.0.txt`).
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
