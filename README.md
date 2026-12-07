@@ -119,7 +119,8 @@ classes. Without labels, `--rt-list FILE` takes the label from an address list i
 exercise's red-team hosts: a plain list of addresses and CIDRs, or YAML with `--rt-key` naming
 the list. A row is "red team" if either endpoint is in the list, and neither the list nor any
 address is printed. That tests whether the extractor's artifacts mark one party's traffic.
-`bmatch.py` scores a row flag against Zeek's connections for the same captures. `explore/` holds one-off analyses that were not part of any registered evaluation.
+`bmatch.py` scores a row flag against Zeek's connections for the same captures.
+`explore/` holds prototypes and one-off analyses, which its README describes.
 
 ## Versions and registrations
 
