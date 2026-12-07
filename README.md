@@ -115,7 +115,12 @@ check tells it from real traffic.
 A fired check says the fault is in the file. Whether it matters for a given use is a second
 question. `l2flags.py` flags each row the way the aggregate checks count it and compares the
 flags with the dataset's labels, so a user can see whether the faulty rows follow the attack
-classes. `bmatch.py` scores a row flag against Zeek's connections for the same captures.
+classes. Without labels, `--rt-list FILE` takes the label from an address list instead, such as
+an exercise's red-team hosts. A row is "red team" if either endpoint is in the list, and
+neither the list nor any address is printed. That tests whether the extractor's artifacts mark
+one party's traffic. On `master` the list is read with firru's loader (`--firru DIR`). The
+`v4.1` branch reads a plain list of addresses and CIDRs itself. `bmatch.py` scores a row flag against Zeek's connections for
+the same captures.
 `explore/` holds one-off analyses that were not part of any registered evaluation.
 
 ## Versions and registrations
