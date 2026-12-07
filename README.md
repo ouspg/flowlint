@@ -66,48 +66,53 @@ column meanings return `n/a` on other extractors' output.
 
 ### The checks
 
-| ID | Check | What it finds |
-|---|---|---|
-| F1 | timestamp_format | how the Timestamp column is written, a lineage hint (12-hour clock without AM/PM, local time, epoch) |
-| F2 | time_and_length_units | whole-microsecond times and payload-only packet lengths (Java CICFlowMeter) or not |
-| F3 | inferred_flow_timeout | the flow timeout, from the longest durations |
-| F4 | timestamp_resolution | the Timestamp column's resolution (whole minutes rule out the boundary checks) |
-| F5 | flow_id_order | whether the Flow ID keeps a fixed endpoint order instead of the flow's direction |
-| C1 | offload_frames | packets longer than an Ethernet frame, segments merged by the capturing host |
-| C2 | disordered_input | negative durations from packets out of time order |
-| C3 | timestamps_out_of_range | flows dated far from the rest, from corrupt capture timestamps |
-| C4 | file_boundaries | connections cut where one capture file ends and the next begins |
-| C5 | capture_loss | Zeek only: TCP connections with sequence gaps |
-| D1 | timeout_splits | long connections cut at the flow timeout and continued without a SYN |
-| D2 | split_syn_retries | retried connection attempts written as flows of their own |
-| D3 | direction_guessed | Zeek only: connections whose direction rests on Zeek's heuristics |
-| V1 | ipv6_present | no IPv6 rows at all, possibly dropped by the extractor |
-| V2 | icmp_missing | no ICMP rows, or ICMP written as protocol 0 |
-| V3 | udp_present | no UDP rows at all |
-| V4 | unsupported_traffic | traffic the extractor did not decode: tunnels, fragments and other protocols as protocol 0 |
-| V5 | single_packet_flows_missing | no one-packet flows, because the extractor writes only flows of two or more packets |
-| E1 | ipv6_zero_flags | IPv6 TCP rows with flag counts and windows all zero |
-| E2 | ipv6_protocol_0 | IPv6 packets with extension headers written as protocol 0 |
-| E3 | ipv4_frames_as_ipv6 | IPv4 frames decoded as IPv6, with MAC bytes as addresses |
-| E4 | ipv6_milliseconds | IPv6 start times 1,000 times too small |
-| E5 | ipv6_udp_header_length | IPv6 UDP header lengths taken from a stale TCP header |
-| E6 | tcp_flag_counts | broken TCP flag counters (SYN count zero on most TCP rows) |
-| E7 | split_after_first_fin | connections cut at the first FIN, the rest written as small flows without a SYN |
-| E8 | split_after_fin_exchange | the final ACK written as a flow of its own |
-| E9 | first_packet_twice | a lone packet counted twice, as a two-packet flow with no gap (the Python port) |
-| E10 | infinite_rates | rates divided by a zero duration (Infinity, NaN) |
-| E11 | iat_timestamp | inter-arrival statistics that are the packet's capture time (NTLFlowLyzer) |
-| E12 | time_in_features | other columns holding the row's own capture time |
-| H1 | post_processing | exact duplicate rows, 5-tuples that never repeat (deduplicated or merged), a source-file column |
-| H2 | csv_format | line endings, field counts and joined files, from the raw bytes |
-| H3 | spreadsheet_row_cap | files of exactly 1,048,575 rows, cut by a spreadsheet |
-| H4 | rows_dropped_by_reader | rows in the files that the CSV reader skipped |
-| H5 | post_processing_tools | which tools the file went through (spreadsheet, pandas) |
-| H6 | pandas_index | a saved pandas index as the first column |
-| H7 | number_rewritten | large numbers rewritten in another tool's notation or rounded |
-| G1 | address_family | numeric columns that differ between IPv4 and IPv6 rows of the same protocol |
-| G2 | split_gap | rows that start right where the previous row on their 5-tuple ended |
-| G3 | ecn_order | CWR and ECE counts in handshake-only connections that cannot both be right |
+The F checks tell which extractor wrote the file and with what settings; the others find a
+fault. The D checks report a design choice rather than a bug, but one that changes what a row
+is. Since is the first tagged release with the check; F2 was extended in v4. `CHECK_IDS.md`
+gives the v1 to v3 identifiers.
+
+| ID | Check | What it finds | Since |
+|---|---|---|---|
+| F1 | timestamp_format | how the Timestamp column is written, a lineage hint (12-hour clock without AM/PM, local time, epoch) | v1 |
+| F2 | time_and_length_units | time kept in whole microseconds (Java CICFlowMeter, or any tool that keeps the capture's integer timestamps) or as floats (the Python ports); packet lengths as payload, IP or frame bytes | v1, v4 |
+| F3 | inferred_flow_timeout | the flow timeout, from the longest durations | v1 |
+| F4 | timestamp_resolution | the Timestamp column's resolution (whole minutes rule out the boundary checks) | v1 |
+| F5 | flow_id_order | whether the Flow ID keeps a fixed endpoint order instead of the flow's direction | v1 |
+| C1 | offload_frames | packets longer than an Ethernet frame, segments merged by the capturing host | v1 |
+| C2 | disordered_input | negative durations from packets out of time order | v1 |
+| C3 | timestamps_out_of_range | flows dated far from the rest, from corrupt capture timestamps | v2 |
+| C4 | file_boundaries | connections cut where one capture file ends and the next begins | v1 |
+| C5 | capture_loss | Zeek only: TCP connections with sequence gaps | v1 |
+| D1 | timeout_splits | long connections cut at the flow timeout and continued without a SYN | v1 |
+| D2 | split_syn_retries | retried connection attempts written as flows of their own | v1 |
+| D3 | direction_guessed | Zeek only: connections whose direction rests on Zeek's heuristics | v1 |
+| V1 | ipv6_present | no IPv6 rows at all, possibly dropped by the extractor | v1 |
+| V2 | icmp_missing | no ICMP rows, or ICMP written as protocol 0 | v2 |
+| V3 | udp_present | no UDP rows at all | v3-ntl |
+| V4 | unsupported_traffic | traffic the extractor did not decode: tunnels, fragments and other protocols as protocol 0 | v1 |
+| V5 | single_packet_flows_missing | no one-packet flows, because the extractor writes only flows of two or more packets | v1 |
+| E1 | ipv6_zero_flags | IPv6 TCP rows with flag counts and windows all zero | v1 |
+| E2 | ipv6_protocol_0 | IPv6 packets with extension headers written as protocol 0 | v1 |
+| E3 | ipv4_frames_as_ipv6 | IPv4 frames decoded as IPv6, with MAC bytes as addresses | v1 |
+| E4 | ipv6_milliseconds | IPv6 start times 1,000 times too small | v2 |
+| E5 | ipv6_udp_header_length | IPv6 UDP header lengths taken from a stale TCP header | v2 |
+| E6 | tcp_flag_counts | broken TCP flag counters (SYN count zero on most TCP rows) | v1 |
+| E7 | split_after_first_fin | connections cut at the first FIN, the rest written as small flows without a SYN | v1 |
+| E8 | split_after_fin_exchange | the final ACK written as a flow of its own | v3-ntl |
+| E9 | first_packet_twice | a lone packet counted twice, as a two-packet flow with no gap (the Python port) | v1 |
+| E10 | infinite_rates | rates divided by a zero duration (Infinity, NaN) | v1 |
+| E11 | iat_timestamp | inter-arrival statistics that are the packet's capture time (NTLFlowLyzer) | v3-ntl |
+| E12 | time_in_features | other columns holding the row's own capture time | v3-ntl |
+| H1 | post_processing | exact duplicate rows, 5-tuples that never repeat (deduplicated or merged), a source-file column | v1 |
+| H2 | csv_format | line endings, field counts and joined files, from the raw bytes | v2 |
+| H3 | spreadsheet_row_cap | files of exactly 1,048,575 rows, cut by a spreadsheet | v2 |
+| H4 | rows_dropped_by_reader | rows in the files that the CSV reader skipped | v2 |
+| H5 | post_processing_tools | which tools the file went through (spreadsheet, pandas) | v3-l2 |
+| H6 | pandas_index | a saved pandas index as the first column | v3-l2 |
+| H7 | number_rewritten | large numbers rewritten in another tool's notation or rounded | v3-l2 |
+| G1 | address_family | numeric columns that differ between IPv4 and IPv6 rows of the same protocol | v4 |
+| G2 | split_gap | rows that start right where the previous row on their 5-tuple ended | v4 |
+| G3 | ecn_order | CWR and ECE counts in handshake-only connections that cannot both be right | v4 |
 
 The check files' header comments say more: which extractor versions have the fault, and how the
 check tells it from real traffic.
@@ -129,7 +134,7 @@ predictions for each were registered on OSF first. `PROTOCOL.md` has the rules a
 release changed.
 
 | Tag | Registration | Evaluated on |
-|---|---|---|
+|---|---|---|---|
 | `v1` | [osf.io/hq56k](https://osf.io/hq56k) | CSE-CIC-IDS2018 |
 | `v2` | [osf.io/3xmbp](https://osf.io/3xmbp) | CIC-DDoS2019, InSDN, CIPMAIDS2023-1, CRCDDoS2022, CIC-IoT2023 |
 | `v3-l2` | [osf.io/qtynj](https://osf.io/qtynj) | Level 2: row flags against labels and hosts |
