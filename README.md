@@ -1,13 +1,148 @@
 # flowlint
 
-Checks a flow dataset (CSV or Parquet; CICFlowMeter-style or Zeek conn logs) for
-what the flow extractor did to it: known bugs, dropped traffic, post-processing,
-and which implementation produced it.
+flowlint reads a network flow dataset as released, the CSV or Parquet feature table, and
+reports what produced it and what happened to it on the way. It needs neither the packet
+captures nor the extractor's source. From the table alone it tells:
+
+- **which extractor family wrote it**: the CICFlowMeter lines (V3 as released with
+  CIC-IDS2017, the ahlashkari V4 line, Engelen et al.'s and Huang et al.'s forks, the Python
+  port, the LSPR fork), LycoSTand, NTLFlowLyzer, Zeek, zeek-flowmeter and Flow::Meter;
+- **which capture and extractor faults affected it, and on how many rows**: connections split
+  at the first FIN or after the FIN exchange, broken flag counters, IPv6 and ICMP dropped or
+  misread, one-packet flows missing, capture time leaking into feature columns, merged
+  (offloaded) packets, and more;
+- **what was done to the file afterwards**: a spreadsheet re-save (lost seconds, a row cap,
+  rounded numbers), pandas, files from different programs joined together.
+
+Every check returns a verdict, the rows affected out of the rows it looked at, and a sentence
+saying what happened to the traffic.
+
+## Running it
 
     pip install duckdb==2.0.0
-    python3 flowlint.py 'path/to/*.csv' --name MyDataset [--json]
+    python3 flowlint.py 'path/to/*.csv' --name MyDataset          # text report
+    python3 flowlint.py 'path/to/*.csv' --name MyDataset --json   # the same as JSON
 
-One SQL file per check in `checks/` (and `checks_zeek/` for Zeek logs); each
-returns a verdict (fire, info, clean, n/a), counts and a message saying what
-happened to the traffic. See PROTOCOL.md for the frozen check list and how
-results on datasets are to be read.
+Give one or more files or quoted glob patterns. flowlint reads CSV (also gzipped), Parquet and
+Zeek logs written as JSON (`*.log`, `*.log.gz`), and matches columns by name across the
+CICFlowMeter, NTLFlowLyzer and Zeek naming schemes. For zeek-flowmeter or Flow::Meter output, first join `flowmeter.log` to
+`conn.log` with `zfm_join.py CONN_LOG FLOWMETER_LOG OUT.parquet`.
+
+DuckDB's memory limit is 4 GB, and it spills to disk beyond that. For tens of millions of rows,
+set `FLOWLINT_MEMORY=24GB` (or more). One step scans every numeric column at once, so on the
+largest inputs memory grows with DuckDB's thread count. flowlint has no option for that yet.
+flowlint-repro's `reports/v4.0/rerun-2026-12-07/` shows the two-thread wrapper that ran
+63 million rows within 48 GB.
+
+**DuckDB versions.** The released checks were frozen and run on DuckDB 2.0.0, and that is the
+version to use to reproduce the paper's reports. DuckDB 1.5.3 to 1.5.6 mis-parse some
+timestamps (duckdb#26217) and should not be used. DuckDB 2.0.0 fails to bind one check's query
+(duckdb#26813), so flowlint disables one optimizer (`statistics_propagation`) on every
+connection. DuckDB 2.0.1 fixes that bug and also runs flowlint as it is, with the workaround
+in place.
+
+## Reading the report
+
+    dataset: cicids2017-orig
+    lineage: CICFlowMeter (ahlashkari) or unknown fork
+    mapped:  25/27 columns
+      F1   fire   timestamp_format          d/M/yyyy H:mm, no seconds, no AM/PM, ...
+      C1   fire   offload_frames   463336/2830743   packets longer than an Ethernet frame ...
+      D1   fire   timeout_splits   14090/1829554    long connections cut at the 120 s ...
+
+| Verdict | Meaning |
+|---|---|
+| `fire` | a fault or data loss is present |
+| `info` | a property worth reporting, not a fault in itself |
+| `clean` | the check ran and found nothing |
+| `n/a` | the check cannot run on this input (a column is missing, or the lineage is not one the check knows) |
+
+Checks are numbered by type: **F** fingerprint (which extractor and settings), **C** capture,
+**D** flow definition, **V** coverage (traffic missing), **E** extractor error, **H** file
+handling after extraction, **G** generic (independent of the extractor). One SQL file per check
+is in `checks/` (`checks_zeek/` for Zeek logs), the generic checks are Python modules in
+`checks_generic/`, and `CHECK_IDS.md` maps the identifiers. Checks that assume CICFlowMeter's
+column meanings return `n/a` on other extractors' output.
+
+### The checks in v4.0
+
+| ID | Check | What it finds |
+|---|---|---|
+| F1 | timestamp_format | how the Timestamp column is written, a lineage hint (12-hour clock without AM/PM, local time, epoch) |
+| F2 | time_and_length_units | whole-microsecond times and payload-only packet lengths (Java CICFlowMeter) or not |
+| F3 | inferred_flow_timeout | the flow timeout, from the longest durations |
+| F4 | timestamp_resolution | the Timestamp column's resolution (whole minutes rule out the boundary checks) |
+| F5 | flow_id_order | whether the Flow ID keeps a fixed endpoint order instead of the flow's direction |
+| C1 | offload_frames | packets longer than an Ethernet frame, segments merged by the capturing host |
+| C2 | disordered_input | negative durations from packets out of time order |
+| C3 | timestamps_out_of_range | flows dated far from the rest, from corrupt capture timestamps |
+| C4 | file_boundaries | connections cut where one capture file ends and the next begins |
+| C5 | capture_loss | Zeek only: TCP connections with sequence gaps |
+| D1 | timeout_splits | long connections cut at the flow timeout and continued without a SYN |
+| D2 | split_syn_retries | retried connection attempts written as flows of their own |
+| D3 | direction_guessed | Zeek only: connections whose direction rests on Zeek's heuristics |
+| V1 | ipv6_present | no IPv6 rows at all, possibly dropped by the extractor |
+| V2 | icmp_missing | no ICMP rows, or ICMP written as protocol 0 |
+| V3 | udp_present | no UDP rows at all |
+| V4 | unsupported_traffic | traffic the extractor did not decode: tunnels, fragments and other protocols as protocol 0 |
+| V5 | single_packet_flows_missing | no one-packet flows, because the extractor writes only flows of two or more packets |
+| E1 | ipv6_zero_flags | IPv6 TCP rows with flag counts and windows all zero |
+| E2 | ipv6_protocol_0 | IPv6 packets with extension headers written as protocol 0 |
+| E3 | ipv4_frames_as_ipv6 | IPv4 frames decoded as IPv6, with MAC bytes as addresses |
+| E4 | ipv6_milliseconds | IPv6 start times 1,000 times too small |
+| E5 | ipv6_udp_header_length | IPv6 UDP header lengths taken from a stale TCP header |
+| E6 | tcp_flag_counts | broken TCP flag counters (SYN count zero on most TCP rows) |
+| E7 | split_after_first_fin | connections cut at the first FIN, the rest written as small flows without a SYN |
+| E8 | split_after_fin_exchange | the final ACK written as a flow of its own |
+| E9 | first_packet_twice | a lone packet counted twice, as a two-packet flow with no gap (the Python port) |
+| E10 | infinite_rates | rates divided by a zero duration (Infinity, NaN) |
+| E11 | iat_timestamp | inter-arrival statistics that are the packet's capture time (NTLFlowLyzer) |
+| E12 | time_in_features | other columns holding the row's own capture time |
+| H1 | post_processing | exact duplicate rows, 5-tuples that never repeat (deduplicated or merged), a source-file column |
+| H2 | csv_format | line endings, field counts and joined files, from the raw bytes |
+| H3 | spreadsheet_row_cap | files of exactly 1,048,575 rows, cut by a spreadsheet |
+| H4 | rows_dropped_by_reader | rows in the files that the CSV reader skipped |
+| H5 | post_processing_tools | which tools the file went through (spreadsheet, pandas) |
+| H6 | pandas_index | a saved pandas index as the first column |
+| H7 | number_rewritten | large numbers rewritten in another tool's notation or rounded |
+| G1 | address_family | numeric columns that differ between IPv4 and IPv6 rows of the same protocol |
+| G2 | split_gap | rows that start right where the previous row on their 5-tuple ended |
+| G3 | ecn_order | CWR and ECE counts in handshake-only connections that cannot both be right |
+
+The check files' header comments say more: which extractor versions have the fault, and how the
+check tells it from real traffic.
+
+A fired check says the fault is in the file. Whether it matters for a given use is a second
+question. `l2flags.py` flags each row the way the aggregate checks count it and compares the
+flags with the dataset's labels, so a user can see whether the faulty rows follow the attack
+classes. `bmatch.py` scores a row flag against Zeek's connections for the same captures.
+`explore/` holds one-off analyses that were not part of any registered evaluation.
+
+## Versions and registrations
+
+The checks were frozen as tagged releases before each held-out dataset was opened, and the
+predictions for each were registered on OSF first. `PROTOCOL.md` has the rules and what each
+release changed.
+
+| Tag | Registration | Evaluated on |
+|---|---|---|
+| `v1` | [osf.io/hq56k](https://osf.io/hq56k) | CSE-CIC-IDS2018 |
+| `v2` | [osf.io/3xmbp](https://osf.io/3xmbp) | CIC-DDoS2019, InSDN, CIPMAIDS2023-1, CRCDDoS2022, CIC-IoT2023 |
+| `v3-l2` | [osf.io/qtynj](https://osf.io/qtynj) | Level 2: row flags against labels and hosts |
+| `v3-ntl` | [osf.io/r94pw](https://osf.io/r94pw) | BCCC-CIC-IDS2017 (NTLFlowLyzer) |
+| `v4.0` | [osf.io/tbrxe](https://osf.io/tbrxe) | CIC-IDS2017 captures re-extracted, BCCC-CSE-CIC-IDS2018, HIKARI-2021 |
+
+`master` is v4.0, the version the paper reports. The `v4.1` branch holds the fixes made after
+osf.io/tbrxe, which were not registered.
+
+The reports, inputs and scripts behind the paper are in
+[ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
+
+## Citing
+
+The paper describing flowlint and its evaluation is under review, and a link to its arXiv
+version will be added here. Until then, please cite this repository.
+
+## License
+
+Apache License 2.0 (`LICENSE`).
