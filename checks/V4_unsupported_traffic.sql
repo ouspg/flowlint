@@ -11,13 +11,16 @@
 --   mld           IPv6 multicast to ff02::1/::16 with protocol 0 (ICMPv6 behind hop-by-hop)
 --   garbage       IPv4 frames read as IPv6 (see E3 ipv4_frames_as_ipv6), or ARP read as IPv4:
 --                 8.6.0.1 -> 8.0.6.4 is the ARP header (ethertype 0806, htype 1,
---                 ptype 0800, lengths 6/4) taken as addresses (CIC-IDS2017)
+--                 ptype 0800, lengths 6/4) taken as addresses (CIC-IDS2017); v4.1 also
+--                 8.0.69.0 at either end, the IPv4 ethertype and header start (08 00 45 00)
+--                 read at a wrong offset (68 rows in CIC-IDS2017 as released, port-5060 TCP)
 --   other         anything else not TCP/UDP/ICMP/ICMPv6/IGMP/SCTP
 with o as (
   select *, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
          upper(dst_ip) d,
          (v6 and split_part(upper(src_ip), ':', 3) = '0800' and split_part(upper(src_ip), ':', 4) like '45%')
-           or (src_ip, dst_ip) in (('8.6.0.1', '8.0.6.4'), ('8.0.6.4', '8.6.0.1')) garbage
+           or (src_ip, dst_ip) in (('8.6.0.1', '8.0.6.4'), ('8.0.6.4', '8.6.0.1'))
+           or '8.0.69.0' in (src_ip, dst_ip) garbage
   from f where proto is not null and proto not in (1, 2, 6, 17, 58, 132)),
 l4 as (select src_ip, dst_ip, ts from f where proto in (6, 17)),
 c as (

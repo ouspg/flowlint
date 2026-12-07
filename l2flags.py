@@ -2,7 +2,7 @@
 
     l2flags.py FLOWLINT_DIR SOURCE... [--label-col auto|NAME|none]
                                       [--label-from-file REGEX]
-                                      [--rt-list FILE --rt-key KEY --firru DIR]
+                                      [--rt-list FILE [--rt-key KEY]]
 
 Builds flowlint's view f (FLOWLINT_DIR: the frozen version to use), then flags each
 row the way the aggregate checks count it:
@@ -43,24 +43,83 @@ import sys
 
 import duckdb
 
+
+def load_address_list(path, key=None):
+    """Networks from an address list: a YAML list, a YAML mapping (the list under KEY, or
+    the mapping's only list), or one address or CIDR per line ('#' comments). Reading no
+    network is an error: an empty list would label every row 'other'."""
+    raw = open(path).read()
+    try:
+        import yaml
+        data = yaml.safe_load(raw)
+    except Exception:   # no PyYAML, or not YAML: read lines
+        data = None
+    if isinstance(data, dict):
+        lists = [v for v in data.values() if isinstance(v, list)]
+        if key is not None:
+            entries = data.get(key) or []
+        else:
+            if len(lists) != 1:
+                sys.exit(f"{path}: {len(lists)} lists in the mapping; name one with --rt-key")
+            entries = lists[0]
+    elif isinstance(data, list):
+        entries = data
+    else:               # bare lines fold into one YAML scalar
+        entries = [ln.split("#", 1)[0] for ln in raw.splitlines()]
+    nets, bad = set(), 0
+    for e in entries:
+        e = str(e).strip()
+        if e:
+            try:
+                nets.add(ipaddress.ip_network(e, strict=False))
+            except ValueError:
+                bad += 1
+    if not nets:
+        sys.exit(f"{path}: no usable address or CIDR")
+    print(f"address list: {len(nets)} networks" + (f", {bad} unparseable entries skipped" if bad else ""),
+          file=sys.stderr)
+    return nets
+
+
+def in_list(ip, nets, _cache={}):
+    """Is ip inside any of nets? One set lookup per prefix length in the list."""
+    if id(nets) not in _cache:
+        by = {}
+        for n in nets:
+            by.setdefault((n.version, n.prefixlen), set()).add(int(n.network_address))
+        _cache[id(nets)] = by
+    try:
+        x = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    bits = 32 if x.version == 4 else 128
+    v = int(x)
+    return any(v >> (bits - L) << (bits - L) in s for (ver, L), s in _cache[id(nets)].items() if ver == x.version)
+
+
 ap = argparse.ArgumentParser()
-ap.add_argument("flowlint_dir")
-ap.add_argument("sources", nargs="+")
-ap.add_argument("--label-col", default="auto")
+ap.add_argument("flowlint_dir", help="the flowlint release whose view and checks to use (a directory holding flowlint.py)")
+ap.add_argument("sources", nargs="+", help="the dataset: CSV or Parquet files, or globs (quoted), as for flowlint.py")
+ap.add_argument("--label-col", default="auto", metavar="NAME",
+                help="column holding the label: auto (a column named 'label' in any case or spacing), "
+                     "a column name, or none (every row 'all')")
 ap.add_argument("--ref-label", default=None, help="label the others are compared with (default BENIGN/other/normal, else the largest)")
-ap.add_argument("--label-from-file", default=None)
+ap.add_argument("--label-from-file", default=None, metavar="REGEX",
+                help="take the label from the file name instead: the first group of REGEX")
 ap.add_argument("--label-expr", default=None,
                 help="SQL over the raw columns for the label (Liu et al.: 'Attempted' rows as BENIGN)")
 ap.add_argument("--encoding", default=None, help="CSV encoding other than UTF-8 (CIC-IDS2017: windows-1252)")
-ap.add_argument("--rt-list", default=None)
-ap.add_argument("--rt-key", default=None, help="key of the list in a YAML mapping (e.g., all_rt_ips)")
+ap.add_argument("--rt-list", default=None, metavar="FILE",
+                help="label rows by address instead of a label column: 'red team' when either endpoint "
+                     "is in FILE (one address or CIDR per line, or YAML), 'other' otherwise")
+ap.add_argument("--rt-key", default=None, metavar="KEY",
+                help="with a YAML --rt-list, the key whose list holds the addresses")
 ap.add_argument("--dump", default=None,
                 help="also write every row's key fields and flags to this parquet file (registration 5, part B)")
 ap.add_argument("--memory-limit", default="8GB")
 ap.add_argument("--temp-dir", default=None, help="DuckDB spill directory")
 ap.add_argument("--hide-addresses", action="store_true",
                 help="name hosts and networks by rank only (always on with --rt-list)")
-ap.add_argument("--firru", default=None, help="directory holding the firru package (for --rt-list)")
 a = ap.parse_args()
 sys.path.insert(0, a.flowlint_dir)
 import flowlint  # noqa: E402
@@ -83,12 +142,8 @@ if extra:
 cols, mapped = flowlint.build_view(con, a.sources)
 
 if a.rt_list:
-    # firru's loader (any of the shapes exercises publish) and
-    # prefix trees; looked up once per distinct address. Only counts are printed.
-    if a.firru:
-        sys.path.insert(0, a.firru)
-    from firru.iptrees import ip_in_trees, load_trees
-    pyt4, pyt6 = load_trees(a.rt_list, key=a.rt_key)
+    # Looked up once per distinct address. Only counts are printed.
+    rt_nets = load_address_list(a.rt_list, a.rt_key)
     label = "case when rs or rd then 'red team' else 'other' end"
 elif a.label_from_file:
     label = "regexp_extract(filename, '" + a.label_from_file.replace("'", "''") + "', 1)"
@@ -125,7 +180,7 @@ if a.rt_list:
     ips = [r[0] for r in con.execute("select distinct src_ip from t union select distinct dst_ip from t").fetchall()
            if r[0] is not None]
     con.execute("create table rt (ip varchar, rt boolean)")
-    con.executemany("insert into rt values (?, ?)", [(ip, ip_in_trees(ip.strip(), pyt4, pyt6)) for ip in ips])
+    con.executemany("insert into rt values (?, ?)", [(ip, in_list(ip.strip(), rt_nets)) for ip in ips])
     con.execute(f"""update t set label = {label} from
         (select t2.rid, coalesce(s.rt, false) rs, coalesce(d.rt, false) rd from t t2
          left join rt s on s.ip = t2.src_ip left join rt d on d.ip = t2.dst_ip) x where x.rid = t.rid""")
@@ -150,6 +205,7 @@ w as (
     row_number() over (partition by rh order by rid) dn
   from b)
 select label, ts, proto, src_ip, dst_ip, v6, src_port, dst_port, duration_us, pkts,
+  pkt_len_max,  -- v4.1: kept for the dump (oversized frames: offload multiples of the MSS or a jumbo MTU)
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4
            and ((select broken from tcp) or syn = 0), false) appendix,
   coalesce(proto = 6 and src_ip is not null and rn > 1 and pkts <= 4

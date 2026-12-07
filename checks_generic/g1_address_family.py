@@ -1,4 +1,5 @@
-"""Generic check (v4): one generic check for address-family bugs (C2, C3, C22, C23).
+"""Generic check (v4; v4.1: no verdict without a protocol column, two-way rows only): one generic
+check for address-family bugs (C2, C3, C22, C23).
 
     family_diff.py NAME GLOB
 
@@ -56,6 +57,17 @@ def run(con):
         return share(f"lower(\"{c}\"::varchar) in ('6','17','tcp','udp','1','58','icmp','0')")
     named = [c for c, *_ in cols if re.search(r'^proto|protocol$', c, re.I)]
     pc = max(named or [c for c, *_ in cols], key=protoish)
+    # v4.1: a column of zeros is not a protocol column (HIKARI-2021 has none; v4.0 took a flag count)
+    if share(f"lower(\"{pc}\"::varchar) in ('6','17','tcp','udp')") < 0.5:
+        print(f"{name}: n/a (no protocol column; best candidate {pc})"); return _result(out)
+    # v4.1: compare the families on two-way rows only, where a backward packet count exists. One-way
+    # traffic (IPv6 multicast in CIC-IDS2017) has zero backward columns in any extractor; an
+    # extractor that zeroes a family's fields zeroes them on two-way rows too.
+    bk = [c for c in num if re.search(r'bwd|resp|dst2src|backward', c, re.I) and re.search(r'pkt|packet', c, re.I)
+          and not re.search(r'len|byte|size|rate|/s|iat|mean|std|max|min|avg', c, re.I)]
+    twoway = f"\"{bk[0]}\" > 0" if bk else "true"
+    if bk:
+        print(f"    two-way rows: {bk[0]} > 0")
     P = {'tcp': "('6','tcp')", 'udp': "('17','udp')"}
     hits = []
     for pn, pv in P.items():
@@ -70,7 +82,7 @@ def run(con):
                 median(\"{c}\") filter (where not contains(\"{addr}\", ':') and \"{c}\" > 0) m4,
                 count(*) filter (where contains(\"{addr}\", ':')) n6,
                 count(*) filter (where not contains(\"{addr}\", ':')) n4
-                from t where lower(\"{pc}\"::varchar) in {pv}"""
+                from t where lower(\"{pc}\"::varchar) in {pv} and {twoway}"""
             z6, z4, m6, m4, n6, n4 = con.execute(q).fetchone()
             if not n6 or not n4 or n6 < 20 or n4 < 20:
                 continue
@@ -99,6 +111,10 @@ def run(con):
         for pn, pv in P.items():
             for c in num:
                 if c == fp or not re.search(r'fwd', c, re.I) or not re.search(r'head|hdr', c, re.I):
+                    continue
+                # v4.1: totals only; a minimum or mean divided by the packet count is no per-packet
+                # constant (H+ on CIC-IDS2017: an 8-byte minimum over 88 multicast packets)
+                if re.search(r'min|max|mean|avg|std|var', c, re.I):
                     continue
                 r = con.execute(f"""select
                     mode(round(\"{c}\" / \"{fp}\", 2)) filter (where contains(\"{addr}\", ':')),

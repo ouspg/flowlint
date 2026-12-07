@@ -19,7 +19,7 @@
 -- Flows starting in the same second are ordered largest first (the connection
 -- before its fragments), then by a row hash, so that reruns agree.
 with t as (
-  select ts, syn, fin, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts, duration_us, hash(f) h,
+  select ts, syn, fin, rst, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts, duration_us, hash(f) h,
          least(src_ip || '#' || src_port, dst_ip || '#' || dst_port)
            || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k
   from f where proto = 6 and src_ip is not null),
@@ -33,9 +33,13 @@ s as (
          count(*) filter (where rn > 1 and pkts <= 4 and syn = 0) small_nosyn,
          count(*) filter (where rn > 1 and pkts <= 4 and syn > 0) small_syn,
          count(*) filter (where rn > 1 and pkts = 1 and coalesce(syn, 0) = 0 and coalesce(fin, 0) = 0
-                          and prev_fin >= 2) after_exchange
+                          and coalesce(rst, 0) = 0 and prev_fin >= 2) after_exchange,
+         -- v4.1: a lone RST after the FIN exchange is the same split triggered by a reset, not a
+         -- final ACK (BCCC-CIC-IDS2017 against Zeek: 216,792 such rows; v4.0 counted them here)
+         count(*) filter (where rn > 1 and pkts = 1 and coalesce(syn, 0) = 0 and coalesce(fin, 0) = 0
+                          and coalesce(rst, 0) > 0 and prev_fin >= 2) after_exchange_rst
   from r),
-v as (select *, case when flags_broken then small else small_nosyn end - after_exchange fin_split from s)
+v as (select *, case when flags_broken then small else small_nosyn end - after_exchange - after_exchange_rst fin_split from s)
 select 'split_after_first_fin',
        case when n = 0 then 'n/a' when fin_split > 0.10 * n then 'fire' else 'clean' end,
        fin_split, n,
@@ -55,5 +59,6 @@ select 'split_after_fin_exchange',
        case when n = 0 or count_fin = 0 then 'n/a' when after_exchange > 0.01 * n then 'fire' else 'clean' end,
        after_exchange, n,
        round(100.0 * after_exchange / nullif(n, 0), 1)
-         || '% of TCP rows are the final ACK of a connection, split off after both FINs'
+         || '% of TCP rows are the final ACK of a connection, split off after both FINs; '
+         || after_exchange_rst || ' more are a lone RST after both FINs'
 from v;
