@@ -1,0 +1,17 @@
+{
+  "title": "flowlint: a linter for network flow datasets",
+  "upload_type": "software",
+  "description": "flowlint reads a network flow dataset as released (CSV or Parquet) and reports which extractor wrote it, which of that extractor's known faults affected it and on how many rows, and what was done to the file afterwards.",
+  "creators": [
+    {
+      "name": "Pietikäinen, Pekka",
+      "affiliation": "Oulu University Secure Programming Group, University of Oulu",
+      "orcid": "0000-0002-0878-3973"
+    }
+  ],
+  "license": "Apache-2.0",
+  "keywords": ["network flows", "intrusion detection datasets", "CICFlowMeter", "dataset provenance", "linter"],
+  "related_identifiers": [
+    {"identifier": "https://github.com/ouspg/flowlint-repro", "relation": "isSupplementedBy", "scheme": "url"}
+  ]
+}
