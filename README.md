@@ -68,7 +68,7 @@ column meanings return `n/a` on other extractors' output.
 
 The F checks tell which extractor wrote the file and with what settings; the others find a
 fault. The D checks report a design choice rather than a bug, but one that changes what a row
-is. Since is the first tagged release with the check; F2 was extended in v4. `CHECK_IDS.md`
+is. The Since column gives the first tagged release with the check; F2 was extended in v4. `CHECK_IDS.md`
 gives the v1 to v3 identifiers.
 
 | ID | Check | What it finds | Since |
@@ -134,7 +134,7 @@ predictions for each were registered on OSF first. `PROTOCOL.md` has the rules a
 release changed.
 
 | Tag | Registration | Evaluated on |
-|---|---|---|---|
+|---|---|---|
 | `v1` | [osf.io/hq56k](https://osf.io/hq56k) | CSE-CIC-IDS2018 |
 | `v2` | [osf.io/3xmbp](https://osf.io/3xmbp) | CIC-DDoS2019, InSDN, CIPMAIDS2023-1, CRCDDoS2022, CIC-IoT2023 |
 | `v3-l2` | [osf.io/qtynj](https://osf.io/qtynj) | Level 2: row flags against labels and hosts |
