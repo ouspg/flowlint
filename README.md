@@ -34,12 +34,12 @@ largest inputs memory grows with DuckDB's thread count. flowlint has no option f
 flowlint-repro's `reports/v4.0/rerun-2026-12-07/` shows the two-thread wrapper that ran
 63 million rows within 48 GB.
 
-**DuckDB versions.** The released checks were frozen and run on DuckDB 2.0.0, and that is the
-version to use to reproduce the paper's reports. DuckDB 1.5.3 to 1.5.6 mis-parse some
-timestamps (duckdb#26217) and should not be used. DuckDB 2.0.0 fails to bind one check's query
-(duckdb#26813), so flowlint disables one optimizer (`statistics_propagation`) on every
-connection. DuckDB 2.0.1 fixes that bug and also runs flowlint as it is, with the workaround
-in place.
+**DuckDB versions.** The released checks were frozen and run on DuckDB 2.0.0. DuckDB 1.5.3 to
+1.5.6 mis-parse some timestamps (duckdb#26217) and should not be used. DuckDB 2.0.0 fails to
+bind one check's query (duckdb#26813), so flowlint disables one optimizer
+(`statistics_propagation`) on every connection. DuckDB 2.0.1 fixes that bug and runs flowlint
+as it is, with the workaround in place: v4.0 gave the same verdicts and counts on 2.0.1 as on
+2.0.0 for every input in flowlint-repro that could be rerun (`reports/v4.0/duckdb-2.0.1/`).
 
 ## Reading the report
 
