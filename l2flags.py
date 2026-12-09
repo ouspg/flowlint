@@ -38,7 +38,6 @@ the minute-of-hour profile. Nothing row- or host-level.
 import argparse
 import ipaddress
 import math
-import re
 import sys
 
 import duckdb
@@ -48,7 +47,8 @@ def load_address_list(path, key=None):
     """Networks from an address list: a YAML list, a YAML mapping (the list under KEY, or
     the mapping's only list), or one address or CIDR per line ('#' comments). Reading no
     network is an error: an empty list would label every row 'other'."""
-    raw = open(path).read()
+    with open(path) as fh:
+        raw = fh.read()
     try:
         import yaml
         data = yaml.safe_load(raw)
@@ -78,23 +78,22 @@ def load_address_list(path, key=None):
         sys.exit(f"{path}: no usable address or CIDR")
     print(f"address list: {len(nets)} networks" + (f", {bad} unparseable entries skipped" if bad else ""),
           file=sys.stderr)
-    return nets
+    # v4.2: indexed here, once: network addresses by (IP version, prefix length)
+    by = {}
+    for n in nets:
+        by.setdefault((n.version, n.prefixlen), set()).add(int(n.network_address))
+    return by
 
 
-def in_list(ip, nets, _cache={}):
-    """Is ip inside any of nets? One set lookup per prefix length in the list."""
-    if id(nets) not in _cache:
-        by = {}
-        for n in nets:
-            by.setdefault((n.version, n.prefixlen), set()).add(int(n.network_address))
-        _cache[id(nets)] = by
+def in_list(ip, by):
+    """Is ip inside any listed network? One set lookup per prefix length in the list."""
     try:
         x = ipaddress.ip_address(ip)
     except ValueError:
         return False
     bits = 32 if x.version == 4 else 128
     v = int(x)
-    return any(v >> (bits - L) << (bits - L) in s for (ver, L), s in _cache[id(nets)].items() if ver == x.version)
+    return any(v >> (bits - L) << (bits - L) in s for (ver, L), s in by.items() if ver == x.version)
 
 
 ap = argparse.ArgumentParser()
@@ -200,8 +199,13 @@ if a.rt_list:
         (select t2.rid, coalesce(s.rt, false) rs, coalesce(d.rt, false) rd from t t2
          left join rt s on s.ip = t2.src_ip left join rt d on d.ip = t2.dst_ip) x where x.rid = t.rid""")
 
-con.execute("""create table tcp as select (count(syn) = 0 or avg((syn = 0)::int) > 0.5) broken,
-                                         max(duration_us) / 1e6 cap from t where proto = 6""")
+# v4.2: the timeout as D1 takes it, the longest TCP duration another TCP row comes within
+# 2 s of (one wrong duration no longer sets the cap and turns the continuation flag off).
+con.execute("""create table tcp as
+with d as (select duration_us, duration_us - lag(duration_us) over (order by duration_us) gap
+           from t where proto = 6 and duration_us is not null)
+select (select count(syn) = 0 or avg((syn = 0)::int) > 0.5 from t where proto = 6) broken,
+       coalesce((select max(duration_us) from d where gap <= 2e6), (select max(duration_us) from d)) / 1e6 cap""")
 con.execute("""create table fl as
 with b as (
   select *, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
