@@ -3,7 +3,11 @@
     fmn_vs_zfm.py FMN_DIR ZFM_DIR
 
 Each directory holds conn.log and flowmeter.log (JSON) from a Zeek run over the
-same capture. Connections are matched on proto, 5-tuple and start time. For each
+same capture. Connections are matched on uid when both runs used the same seeds
+(zeek --save-seeds / --load-seeds: every uid pair then has the same proto, 5-tuple
+and start time). Otherwise on proto, 5-tuple, start time and history, leaving out
+keys that more than one connection has (a port scan can open two connections with
+the same ports in the same microsecond), which a key join pairs crosswise. For each
 mapped pair of fields, prints the share of matched connections where the values
 agree (relative tolerance 1e-6, absolute 1e-6 in zeek-flowmeter's units) and an
 example of a disagreement. This mapping is the draft of the one H4(b) freezes.
@@ -20,6 +24,9 @@ if os.environ.get("FMN_PROFILE"):  # Flow::Meter run with FlowMeter::profile=zee
     US = 1
 # (Flow::Meter expression, zeek-flowmeter column, factor applied to Flow::Meter)
 MAP = [("duration", "flow_duration", 1),
+       # zeek-flowmeter 1.1.0 measures flow_duration from the first to the last packet, as
+       # Flow::Meter's span; 047f297 (H4b) took Zeek's duration, compared on the row above
+       ("span", "flow_duration", 1),
        ("orig_pkts", "fwd_pkts_tot", 1), ("resp_pkts", "bwd_pkts_tot", 1),
        ("orig_data_pkts", "fwd_data_pkts_tot", 1), ("resp_data_pkts", "bwd_data_pkts_tot", 1),
        ("orig_header", "fwd_header_size_tot", 1), ("resp_header", "bwd_header_size_tot", 1),
@@ -61,7 +68,7 @@ con.execute("set memory_limit='12GB'")
 def load(name, d, prefix):
     fcols = {c for (c, *_) in con.execute(f"describe select * from read_json_auto('{d}/flowmeter.log', sample_size=-1)").fetchall()}
     drop = ", ".join(c for c in ("uid", "ts") if c in fcols)
-    con.execute(f"""create table {name} as select c.proto, c."id.orig_h" oh, c."id.orig_p" op, c."id.resp_h" rh,
+    con.execute(f"""create table {name} as select uid, c.proto, c."id.orig_h" oh, c."id.orig_p" op, c."id.resp_h" rh,
         c."id.resp_p" rp, c.ts, c.history, f.* exclude ({drop})
         from read_json_auto('{d}/conn.log', sample_size=-1) c
         join read_json_auto('{d}/flowmeter.log', sample_size=-1) f using (uid)""")
@@ -72,10 +79,26 @@ def load(name, d, prefix):
 
 load("a", fmn, "fm.")
 load("b", zfm, "")
-con.execute("""create table j as select a.*, b.* exclude (proto, oh, op, rh, rp, ts, history)
-    from a join b using (proto, oh, op, rh, rp, ts)""")
-na, nb, nj = (con.execute(f"select count(*) from {t}").fetchone()[0] for t in "abj")
-print(f"Flow::Meter {na} rows, zeek-flowmeter {nb}, matched {nj}")
+KEY = "proto, oh, op, rh, rp, ts"
+na, nb = (con.execute(f"select count(*) from {t}").fetchone()[0] for t in "ab")
+# uids agree when every uid pair has the same key: both runs used the same seeds
+nu, nuk = con.execute(f"""select count(*), count(*) filter (where {' and '.join(f'a.{k} is not distinct from b.{k}' for k in KEY.split(', '))})
+    from a join b using (uid)""").fetchone()
+if nu and nu == nuk and os.environ.get("FMN_MATCH") != "key":  # FMN_MATCH=key: always on the key
+    con.execute(f"""create table j as select a.* exclude (uid), b.* exclude (uid, {KEY}, history)
+        from a join b using (uid)""")
+    how = "uid"
+else:
+    # history may be null (ICMP, among others): coalesced, as a null key would never join
+    one = f"""(select * exclude (n) from (select *, coalesce(history, '') hk,
+        count(*) over (partition by {KEY}, coalesce(history, '')) n from {{t}}) where n = 1)"""
+    nd = sum(con.execute(f"select count(*) from {t}").fetchone()[0]
+             - con.execute(f"select count(*) from {one.format(t=t)}").fetchone()[0] for t in "ab")
+    con.execute(f"""create table j as select a.* exclude (uid, hk), b.* exclude (uid, {KEY}, history, hk)
+        from {one.format(t='a')} a join {one.format(t='b')} b using ({KEY}, hk)""")
+    how = f"proto, 5-tuple, start time and history; {nd} rows sharing a key left out"
+nj = con.execute("select count(*) from j").fetchone()[0]
+print(f"Flow::Meter {na} rows, zeek-flowmeter {nb}, matched {nj} on {how}")
 cols = {c for (c,) in con.execute("select column_name from (describe j)").fetchall()}
 # optional third argument: compare only rows with (t) or without (n) truncated packets, or roles not flipped (f)
 sel = sys.argv[3] if len(sys.argv) > 3 else ""
