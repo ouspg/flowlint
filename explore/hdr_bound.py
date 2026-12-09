@@ -51,8 +51,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import flowlint  # noqa: E402  the repository root
 
 BOUND = 150  # bytes a packet, IPv4 rows
-HDR = {"fwd": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot"],
-       "bwd": ["bwd header length", "bwd header len", "bwd header bytes", "bwd_header_size_tot"]}
+HDR = {"fwd": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot",
+        "fwd_total_header_bytes"],
+       "bwd": ["bwd header length", "bwd header len", "bwd header bytes", "bwd_header_size_tot",
+        "bwd_total_header_bytes"]}
 LABEL = ["label", "attack_cat", "attack", "class"]
 
 
