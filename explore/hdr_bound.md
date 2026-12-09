@@ -44,3 +44,33 @@ rebuilt.
   header fields hold other columns' values. The check catches such shifts as well.
 - Side find in the fork at 4dd5319: `PacketReader.java:247` sets an IPv6 UDP packet's header
   length from the TCP header object.
+
+## Where the values come from
+
+CICFlowMeter takes header lengths from jnetpcap's `JHeader.getHeaderLength()`, which returns
+the native packet state's unsigned 32-bit `hdr_length` as a signed int. Each packet's state
+begins with its flow key, which holds the addresses as 32-bit integers, and the scanner
+reuses one ring buffer for these states. A header object that reads the wrong place there
+can return an address as a length. That would explain values equal to a flow address, but no
+run here produced one.
+
+A harness (`Jnp.java`, not in this repository) read UDP header lengths on the 107,424 packets
+behind CIC-DDoS2019's negative rows, with jnetpcap 1.3.0 and 1.4.r1425 (Linux) and the
+Windows DLLs 1.4.r1425 and r1500 under Wine:
+
+| Use of the header object | Result |
+|---|---|
+| bound fresh for each packet | 8 on every packet, every build |
+| read 1 to 1,024 packets after it was bound | 8 on every packet |
+| one object shared by 2 or 4 threads, each reading the file | -1 on 2 to 4 packets a run, `IndexOutOfBoundsException` with length -1, 1.3.0 aborts |
+
+So -1 is reproduced, by a race on a shared header object; the address values are not. The
+native r1500 library that V4 and the forks ship is a debug build. On Linux it aborts within
+about 20 packets in `pcap.loop` with a `JPacketHandler`, while the Windows DLL runs on with no
+error. CICFlowMeter's live-capture handler (`TrafficFlowWorker.java`) carries the developers'
+note that pcap and jNetPcap are not multi-threaded and that copying the packet "seems not
+work".
+
+Liu et al.: the fork at 4dd5319 on CIC-IDS2017's Monday capture writes 372,341 flows (their
+monday.csv: 371,624) and no impossible header length, where their release has 46 forward and
+85 backward negatives on Monday. The code reproduces the flows but not the values.
