@@ -3,11 +3,12 @@
 
     flowlint.py FILE_OR_GLOB [FILE_OR_GLOB ...] [--name NAME] [--json]
 
-Reads CSV (optionally gzipped) or Parquet with DuckDB, maps the columns of the
-CICFlowMeter lineages (original, Engelen, Huang, LSPR, CIC-IDS2017's
-space-prefixed names) onto one normalised view `f`, then runs every
-checks/*.sql against it. Each check returns rows of
-(check, verdict, affected, total, detail) with verdict fire, clean or n/a;
+Reads CSV (optionally gzipped), Parquet or Zeek JSON logs (*.log, *.log.gz) with
+DuckDB, maps the columns of the CICFlowMeter lineages (original, Engelen, Huang,
+LSPR, CIC-IDS2017's space-prefixed names) onto one normalised view `f`, then runs
+every checks/*.sql against it, checks_zeek/*.sql against Zeek conn logs, and
+checks_generic/ against any input. Each check returns rows of
+(check, verdict, affected, total, detail) with verdict fire, info, clean or n/a;
 a check whose columns are missing reports n/a.
 """
 import os
@@ -77,6 +78,10 @@ def reader(path):
     p = str(path)
     if p.endswith(".parquet") or "*.parquet" in p:
         return f"read_parquet('{p}', union_by_name = true)"
+    # v4.2: Zeek JSON logs as typed_reader reads them, so that a conn.log given directly reaches the Zeek checks
+    # (read as CSV, each JSON line was one text column and the Zeek branch was never taken).
+    if p.endswith(".log") or p.endswith(".log.gz"):
+        return f"read_json('{p}', format = 'newline_delimited', union_by_name = true)"
     return (f"read_csv('{p}', union_by_name = true, all_varchar = true, "
             f"ignore_errors = true, null_padding = true, strict_mode = false)")
 
@@ -89,7 +94,7 @@ def csv_files(sources):
         p = pathlib.Path(s)
         pats = [str(p / "*")] if p.is_dir() else [s]
         for f in sorted(f for pat in pats for f in glob.glob(pat)):
-            if re.search(r"\.csv(\.gz)?$", f, re.I) or not re.search(r"\.\w+$", f):
+            if os.path.isfile(f) and (re.search(r"\.csv(\.gz)?$", f, re.I) or not re.search(r"\.\w+$", f)):
                 yield f
 
 
@@ -105,7 +110,8 @@ def scan_csv(path):
         for n, line in enumerate(fh, 1):
             if n == 1:
                 st["bom"] = line.startswith(b"\xef\xbb\xbf")
-                header = line.rstrip(b"\r\n")
+                # v4.2: without a BOM, so that a header repeated by concatenating files still matches
+                header = line.rstrip(b"\r\n").removeprefix(b"\xef\xbb\xbf")
                 st["fields"] = header.count(b",") + 1
                 quoted = b'"' in header
             end = "crlf" if line.endswith(b"\r\n") else "lf" if line.endswith(b"\n") else "unterminated"
@@ -121,7 +127,7 @@ def scan_csv(path):
                 continue
             if not body:
                 st["blank"] += 1
-            elif body == header:
+            elif body.removeprefix(b"\xef\xbb\xbf") == header:
                 st["header_repeats"] += 1
             elif not quoted and b'"' not in body and body.count(b",") + 1 != st["fields"]:
                 st["bad_fields"] += 1
