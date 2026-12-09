@@ -87,7 +87,7 @@ gives the v1 to v3 identifiers.
 | D2 | split_syn_retries | retried connection attempts written as flows of their own | v1 |
 | D3 | direction_guessed | Zeek only: connections whose direction rests on Zeek's heuristics | v1 |
 | V1 | ipv6_present | no IPv6 rows at all, possibly dropped by the extractor | v1 |
-| V2 | icmp_missing | no ICMP rows, or ICMP written as protocol 0 | v2 |
+| V2 | icmp_missing | no ICMP rows, with ICMP and other traffic written as protocol 0 | v2 |
 | V3 | udp_present | no UDP rows at all | v3-ntl |
 | V4 | unsupported_traffic | traffic the extractor did not decode: tunnels, fragments and other protocols as protocol 0 | v1 |
 | V5 | single_packet_flows_missing | no one-packet flows, because the extractor writes only flows of two or more packets | v1 |
@@ -130,8 +130,8 @@ address is printed. That tests whether the extractor's artifacts mark one party'
 ## Versions and registrations
 
 The checks were frozen as tagged releases before each held-out dataset was opened, and the
-predictions for each were registered on OSF first. `PROTOCOL.md` has the rules and what each
-release changed.
+predictions for each were registered on OSF first. `PROTOCOL.md` has the rules and the
+changes and predictions up to v2; the later registrations below list their own.
 
 | Tag | Registration | Evaluated on |
 |---|---|---|
