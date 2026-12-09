@@ -102,7 +102,10 @@ print(f"  flagged rows: assigned {con.execute('select count(*) filter (where fl 
 con.execute("""create table pc as select cid, count(*) n, count(*) filter (where fl) f,
     coalesce(arg_max(label, cnt), 'none') label from
       (select cid, label, fl, count(*) over (partition by cid, label)
-              + case when label <> 'BENIGN' then 0.5 - 0.001 * ascii(label) else 0 end cnt from a where nc = 1)
+              -- v4.2: tie bonus under 1: any non-BENIGN label, more for the alphabetically earlier (the whole
+              -- label, not its first character: CIC-IDS2017 has four 'DoS ...' labels)
+              + case when label <> 'BENIGN' then 0.5 / (1 + dense_rank() over (order by label)) else 0 end cnt
+       from a where nc = 1)
     group by cid""")
 con.execute("create table s as select pc.*, c.cdur from pc join c using (cid)")
 for scope, cond in ((f"connections shorter than {a.cap - 2:g} s (primary)", f"cdur < {a.cap - 2}"), ("all connections", "true")):
