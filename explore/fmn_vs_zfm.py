@@ -91,13 +91,16 @@ for expr, z, f in MAP:
         continue
     x = f"(({expr}) * {f})"
     y = f'"{z}"'
-    q = f"""select count(*) filter (where {x} is not distinct from {y} or abs({x} - {y}) <= 1e-6 + 1e-6 * abs({y})),
-        count(*) filter (where {y} is not null or {x} is not null) from j"""
+    # v4.2: agreement counted over the same rows as the denominator. A connection with neither
+    # value agreed by "is not distinct from" but was not in n, so shares could exceed 100%.
+    some = f"({y} is not null or {x} is not null)"
+    q = f"""select count(*) filter (where {some} and ({x} is not distinct from {y} or abs({x} - {y}) <= 1e-6 + 1e-6 * abs({y}))),
+        count(*) filter (where {some}) from j"""
     eq, n = con.execute(q).fetchone()
     tq = ""
     if z in TIME or z == "flow_duration":
         tol = "0.25 * (orig_pkts + resp_pkts)" + (" * 1e-6" if z == "flow_duration" else "")
-        teq = con.execute(f"""select count(*) filter (where {x} is not distinct from {y} or abs({x} - {y}) <= {tol})
+        teq = con.execute(f"""select count(*) filter (where {some} and ({x} is not distinct from {y} or abs({x} - {y}) <= {tol}))
             from j""").fetchone()[0]
         tq = f"  ({teq / n if n else 0:.4%} within 0.25 us/packet)"
     ex = con.execute(f"""select proto, {x}, {y}, history from j

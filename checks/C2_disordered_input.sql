@@ -5,7 +5,7 @@
 -- (CIC-IDS2017: 115 rows, -1 to -13 us) is timestamp jitter and only info; a
 -- millisecond or more (LSPR24: 1.95M rows, to -39.7 ms) means the input was not
 -- sorted. Flows more than 400 days from the median start have corrupt
--- timestamps (20_timestamps_out_of_range) and are left out here.
+-- timestamps (C3 timestamps_out_of_range) and are left out here.
 with m as (select median(ts) med from f where ts is not null),
 g as (select f.* from f, m where f.ts is null or m.med is null or m.med < 631152000
                               or abs(f.ts - m.med) <= 400 * 86400)

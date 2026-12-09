@@ -1,6 +1,5 @@
-"""Generic check (v4): one generic check for swapped or miscounted ECN flag columns.
-
-    ecn_order.py NAME GLOB
+"""Generic check G3 ecn_order (v4): swapped or miscounted ECN flag columns. Run by flowlint.py
+on the view rawt.
 
 In a TCP connection that is only a handshake (every packet a SYN or SYN-ACK),
 each CWR comes with an ECE: an ECN-setup SYN carries both, an ECN-setup SYN-ACK
@@ -62,7 +61,8 @@ def run(con):
         for alt in alternatives(pair):
             d = [c for c in cols if re.fullmatch(alt, squash(c))]
             if len(d) == 2:
-                return f'(try_cast("{d[0]}" as double) + try_cast("{d[1]}" as double))', d
+                # v4.2: a direction with no value is 0, so that a one-way row is not dropped
+                return f'(coalesce(try_cast("{d[0]}" as double), 0) + coalesce(try_cast("{d[1]}" as double), 0))', d
         return None, [c for c in cols if re.fullmatch(pair, squash(c))]
 
 
@@ -80,14 +80,16 @@ def run(con):
     tcp = ""
     pcol = next((c for c in cols if squash(c) in ("protocol", "proto", "ipprot")), None)
     if pcol:
-        tcp = f"""where coalesce(try_cast("{pcol}" as bigint) = 6, lower("{pcol}"::varchar) = 'tcp')"""
+        # v4.2: as double, so that 6.0 (a float column) is TCP too
+        tcp = f"""where coalesce(try_cast("{pcol}" as double) = 6, lower("{pcol}"::varchar) = 'tcp')"""
     n, hs, ecn, bad = con.execute(f"""select count(*), count(*) filter (where {syn} = {pk} and {pk} > 0),
         count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} + {ece} > 0),
-        count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} > {ece}) from t {tcp}""").fetchone()
+        count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} > {ece} and {cwr} >= 0 and {ece} >= 0) from t {tcp}""").fetchone()
+    # v4.2: a negative placeholder (ECE -1) is no violation: it was counted in bad but not in ecn
     print(f"  {n} {'TCP ' if tcp else ''}rows, {hs} handshake-only, {ecn} of them with ECN flags, {bad} with CWR > ECE")
     if bad:
         print("  examples (syn, pkts, cwr, ece):", con.execute(f"""select {syn}, {pk}, {cwr}, {ece} from t {tcp}
-            {'and' if tcp else 'where'} {syn} = {pk} and {pk} > 0 and {cwr} > {ece} limit 3""").fetchall())
+            {'and' if tcp else 'where'} {syn} = {pk} and {pk} > 0 and {cwr} > {ece} and {cwr} >= 0 and {ece} >= 0 limit 3""").fetchall())
     # A swap shows on a large share of the rows (zeek-flowmeter 047f297: 97 of 247 on the
     # MAWI slice); a crafted packet (a SYN with CWR and URG but no ECE, as scanners send)
     # shows on a handful, as one row of 441,174 in Liu et al.'s CSE-CIC-IDS2018.

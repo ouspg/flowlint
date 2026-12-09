@@ -1,6 +1,6 @@
 """Part B groundwork, released CSV only: how often B's matching key is ambiguous.
 
-    ambig.py DIR
+    ambig.py DIR [ENCODING]
 
 Key: day file, protocol, the unordered pair of (address, port) endpoints, and the
 start time at the CSV's resolution (minutes; Monday seconds), with the 12-hour
@@ -9,6 +9,9 @@ p.m.). A row is ambiguous when another row of the same file has the same key,
 since the CSV cannot order them. Also reports the share with a minute key only
 (Monday truncated to minutes), the label mix of ambiguous rows, and whether
 ambiguous groups mix labels.
+
+ENCODING (v4.2) is passed to read_csv: CIC-IDS2017 as released writes its web-attack labels
+in Windows-1252, so give windows-1252 there, or run on a UTF-8 copy.
 """
 import glob
 import os
@@ -18,10 +21,17 @@ import duckdb
 
 c = duckdb.connect()
 c.execute("set memory_limit='16GB'")
+ENC = sys.argv[2] if len(sys.argv) > 2 else None
+if ENC:
+    try:
+        c.execute("load encodings")
+    except duckdb.Error:
+        c.execute("install encodings; load encodings")
+OPT = f", encoding = '{ENC}'" if ENC else ""
 parts = []
 for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.csv"))):
     parts.append(f"""select '{os.path.basename(f).split('.')[0]}' dfile, row_number() over () rn, *
-        from read_csv('{f}', all_varchar=true, header=true)""")
+        from read_csv('{f}', all_varchar=true, header=true{OPT})""")
 c.execute("create table raw as " + " union all by name ".join(parts))
 c.execute(r"""create table t as select dfile, rn, trim("Label") lab, trim("Protocol") proto,
     least(trim("Source IP") || ':' || trim("Source Port"), trim("Destination IP") || ':' || trim("Destination Port")) e1,

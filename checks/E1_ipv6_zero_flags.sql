@@ -12,6 +12,8 @@ select 'ipv6_zero_flags',
             when avg(blank::int) filter (where v6) > 0.99 and count(*) filter (where not v6) = 0 then 'info'
             else 'clean' end,
        count(*) filter (where v6 and blank), count(*) filter (where v6),
-       printf('TCP flags and window sizes all zero (the IPv6 TCP header was never read): IPv6 TCP %.1f%%, IPv4 TCP %.1f%%',
-              100 * coalesce(avg(blank::int) filter (where v6), 0), 100 * coalesce(avg(blank::int) filter (where not v6), 0))
+       printf('TCP flags and window sizes all zero (the IPv6 TCP header was never read): IPv6 TCP %.1f%%, IPv4 TCP %s',
+              100 * coalesce(avg(blank::int) filter (where v6), 0),
+              -- v4.2: 'no rows' rather than 0.0% when there is no IPv4 TCP
+              coalesce(printf('%.1f%%', 100 * avg(blank::int) filter (where not v6)), 'no rows'))
 from t;
