@@ -16,7 +16,7 @@ addresses ('*.*.*.*', empty, 0.0.0.0, ::) are left out. Also counted: TCP
 self-addressed rows with no backward packets but two or more SYNs (a SYN and a
 SYN-ACK on one side). The verdict is n/a without self-addressed rows, fire if a
 protocol's self-addressed rows (10 or more) nearly all (90%) lack a backward side
-while fewer than half of its other rows do, info otherwise.
+while fewer than half of its other rows (10 or more) do, info otherwise.
 """
 import re
 import sys
@@ -66,7 +66,7 @@ if not rows:
 fire = False
 for p, ns, ns1, no, no1, synboth in rows:
     s1, o1 = ns1 / ns, (no1 / no if no else 0)
-    flag = ns >= 10 and s1 >= 0.9 and o1 < 0.5
+    flag = ns >= 10 and no >= 10 and s1 >= 0.9 and o1 < 0.5  # v4.2: needs other rows to compare with
     fire |= flag
     print(f"  proto {p}: self-addressed {ns} rows, {100 * s1:.1f}% without backward packets; "
           f"others {no} rows, {100 * o1:.1f}%" + (f"; {synboth} one-way self rows with 2+ SYNs" if syn and synboth else "")
