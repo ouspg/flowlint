@@ -14,7 +14,13 @@ with c as (
   window w as (partition by least(src_ip || '#' || src_port, dst_ip || '#' || dst_port),
                             greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port)
                order by ts, duration_us desc, hash(f))),
-cap as (select max(duration_us) / 1e6 cap_s,
+-- v4.2: the timeout is the longest TCP duration that another TCP row comes within 2 s of: a
+-- timeout caps many rows, while one wrong duration (or a long UDP flow) stands alone and
+-- would otherwise set the cap and silence the check. With no such pair, the longest.
+d as (select duration_us, duration_us - lag(duration_us) over (order by duration_us) gap
+      from f where proto = 6 and duration_us is not null),
+cap as (select coalesce((select max(duration_us) from d where gap <= 2e6),
+                        (select max(duration_us) from d)) / 1e6 cap_s,
               -- SYN counter broken (as E6 tcp_flag_counts): CICFlowMeter V3 counts 1 on
               -- SYN-less continuations and 0 on the opening flow, so the SYN test is dropped.
               avg((syn = 0)::int) filter (where proto = 6) > 0.5 flags_broken from f),
