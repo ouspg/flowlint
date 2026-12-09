@@ -251,9 +251,11 @@ def build_view(con, sources):
         extra = ", ".join(f'{e} as "{n}"' for n, e in FLOWMETER_AS_ZFM.items()
                           if n not in have and all(f'"{c}"' not in e or c in have
                                                    for c in re.findall(r'"([^"]+)"', e)))
+        # v4.2: typed, so that the arithmetic in FLOWMETER_AS_ZFM also works on a CSV (all text
+        # through reader()); and no trailing comma when every derived column is already there.
         con.execute("create or replace view raw_fm as " +
-                    " union all by name ".join(f"select * from {reader(s)}" for s in sources))
-        con.execute(f"create or replace view raw as select *, {extra} from raw_fm")
+                    " union all by name ".join(f"select * from {typed_reader(s)}" for s in sources))
+        con.execute("create or replace view raw as select *" + (f", {extra}" if extra else "") + " from raw_fm")
         con.execute("create or replace view rawt as select * from raw")
         cols = [r[0] for r in con.execute("describe raw").fetchall()]
     by_squash = {squash(c): c for c in cols}
@@ -285,15 +287,16 @@ def build_view(con, sources):
             count(*) filter (where try_cast(regexp_extract({t}, '^(\\d{{1,2}})/', 1) as int) > 12),
             count(*) filter (where try_cast(regexp_extract({t}, '^\\d{{1,2}}/(\\d{{1,2}})/', 1) as int) > 12)
             from raw""").fetchone()
-        dm = ["%m/%d/%Y", "%d/%m/%Y"] if second > 0 and first == 0 else ["%d/%m/%Y", "%m/%d/%Y"]
+        # month first only when the first field never exceeds 12 and the second does
+        dm = "%m/%d/%Y" if second > 0 and first == 0 else "%d/%m/%Y"
         ts = f"""case
           when try_cast({t} as double) > 1e14 then try_cast({t} as double) / 1e6
           when try_cast({t} as double) > 1e11 then try_cast({t} as double) / 1e3
           when try_cast({t} as double) is not null then try_cast({t} as double)
           else epoch(coalesce(
-            try_strptime({t}, '{dm[0]} %I:%M:%S %p'),
-            try_strptime({t}, '{dm[0]} %H:%M:%S'),
-            try_strptime({t}, '{dm[0]} %H:%M'),
+            try_strptime({t}, '{dm} %I:%M:%S %p'),
+            try_strptime({t}, '{dm} %H:%M:%S'),
+            try_strptime({t}, '{dm} %H:%M'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S.%g'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S.%f')))
@@ -414,9 +417,12 @@ def main():
     zeek = {"uid", "history", "conn_state"} <= set(cols) and not zfm(cols)
     checkdir = HERE / ("checks_zeek" if zeek else "checks")
     if zeek:
-        con.execute("""create or replace view z as select ts::double ts, uid, proto,
+        # v4.2: Zeek's JSON writer omits unset fields, so a small log can lack duration (no
+        # connection with two packets) or missed_bytes: null, not a binder error.
+        opt = lambda c, ty: f"{c}::{ty} {c}" if c in cols else f"null::{ty} {c}"
+        con.execute(f"""create or replace view z as select ts::double ts, uid, proto,
             "id.orig_h" orig_h, "id.orig_p"::bigint orig_p, "id.resp_h" resp_h, "id.resp_p"::bigint resp_p,
-            duration::double duration, history, conn_state, missed_bytes::bigint missed_bytes from raw""")
+            {opt('duration', 'double')}, history, conn_state, {opt('missed_bytes', 'bigint')} from raw""")
     # Checks that assume CICFlowMeter's column meanings are n/a on other extractors'
     # output; only those marked "-- scope: generic" (the CSV, the capture) run there.
     gated = not zeek and lineage(cols) == NOT_CIC
