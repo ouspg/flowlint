@@ -30,6 +30,8 @@ import argparse
 
 import duckdb
 
+import zfm_join  # same directory
+
 ap = argparse.ArgumentParser()
 ap.add_argument("flags")
 ap.add_argument("conn", nargs="+")
@@ -47,17 +49,11 @@ con.execute(f"set TimeZone = 'UTC'; set memory_limit = '{a.memory_limit}'")
 
 
 def reader(path):
+    """conn.log as Parquet, Zeek JSON or Zeek TSV; the logs as zfm_join.py reads them (v4.2:
+    its TSV path, which typed every column as text and failed on DuckDB 2.0.1's sniffer)."""
     if path.endswith(".parquet"):
         return f"read_parquet('{path}')"
-    with open(path) as fh:
-        first = fh.readline()
-    if first.lstrip().startswith("{"):
-        return f"read_json_auto('{path}', sample_size = -1)"
-    with open(path) as fh:
-        names = next(l for l in fh if l.startswith("#fields")).rstrip("\n").split("\t")[1:]
-    cols = "{" + ", ".join(f"'{n}': 'VARCHAR'" for n in names) + "}"
-    return (f"read_csv('{path}', delim = '\t', header = false, comment = '#', "
-            f"nullstr = ['-', '(empty)'], columns = {cols})")
+    return zfm_join.read(path)
 
 
 con.execute("create table c as " + " union all by name ".join(

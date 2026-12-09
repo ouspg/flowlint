@@ -20,8 +20,13 @@ def read(path):
     # Zeek TSV: column names on the '#fields' line and Zeek types on '#types'; other '#'
     # lines are metadata. v4.2: typed as read_json_auto types the same log written as JSON, so
     # that flowlint's arithmetic on the fm.* columns works whichever way the log was written.
+    # The '#' lines head the file: stop at the first data line, not at the end of a large log.
+    meta = {}
     with open(path) as fh:
-        meta = {l.split("\t", 1)[0]: l.rstrip("\n").split("\t")[1:] for l in fh if l.startswith("#")}
+        for l in fh:
+            if not l.startswith("#"):
+                break
+            meta[l.split("\t", 1)[0]] = l.rstrip("\r\n").split("\t")[1:]
     names, types = meta["#fields"], meta.get("#types", [])
     cols = "{" + ", ".join(f"'{n}': '{TSV_TYPES.get(t, 'VARCHAR')}'" for n, t in zip(names, types + ["string"] * len(names))) + "}"
     # v4.2: no sniffing. DuckDB 2.0.1's sniffer finds one column in a Zeek TSV log despite the
