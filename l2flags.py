@@ -124,6 +124,15 @@ a = ap.parse_args()
 sys.path.insert(0, a.flowlint_dir)
 import flowlint  # noqa: E402
 
+
+def load_ext(name):
+    """Load a DuckDB extension, installing it (network access) only if it is not there:
+    an offline container with the extension preinstalled then works."""
+    try:
+        con.execute(f"load {name}")
+    except duckdb.Error:
+        con.execute(f"install {name}; load {name}")
+
 con = duckdb.connect()
 con.execute(f"set TimeZone = 'UTC'; set memory_limit = '{a.memory_limit}'; set preserve_insertion_order = false")
 if a.temp_dir:
@@ -132,13 +141,19 @@ con.execute("set disabled_optimizers = 'statistics_propagation'")
 # Extra read_csv options: the file name (only available with filename = true), and
 # an encoding for files that are not UTF-8 (CIC-IDS2017 writes its web-attack labels
 # in Windows-1252; read as UTF-8 those 2,180 rows are dropped as errors).
-extra = (", filename = true" if a.label_from_file else "") + \
-        (f", encoding = '{a.encoding}'" if a.encoding else "")
-if extra:
+# v4.2: Parquet and JSON readers take filename too (not an encoding).
+if a.label_from_file or a.encoding:
     if a.encoding:
-        con.execute("install encodings; load encodings")
+        load_ext("encodings")
     orig = flowlint.reader
-    flowlint.reader = lambda p: orig(p)[:-1] + extra + ")" if not str(p).endswith(".parquet") else orig(p)
+
+    def reader_extra(p):
+        s = str(p)
+        csv = not (s.endswith((".parquet", ".log", ".log.gz")) or "*.parquet" in s)
+        opts = (", filename = true" if a.label_from_file else "") + \
+               (f", encoding = '{a.encoding}'" if a.encoding and csv else "")
+        return orig(p)[:-1] + opts + ")" if opts else orig(p)
+    flowlint.reader = reader_extra
 cols, mapped = flowlint.build_view(con, a.sources)
 
 if a.rt_list:
@@ -190,7 +205,7 @@ con.execute("""create table tcp as select (count(syn) = 0 or avg((syn = 0)::int)
 con.execute("""create table fl as
 with b as (
   select *, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
-         least(src_ip || '#' || src_port, dst_ip || '#' || dst_port) || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k
+         least(src_ip || '#' || src_port, dst_ip || '#' || dst_port) || '|' || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k
   from t),
 w as (
   select *,
@@ -293,7 +308,7 @@ def compare(k1, n1, k0, n0):
 # other rows with rule 1. Most captures are expected to show nothing; that is a
 # result too. Addresses are printed only for public datasets.
 hide = a.hide_addresses or bool(a.rt_list)
-con.execute("install inet; load inet")
+load_ext("inet")
 KEYS = [("source host", "src_ip"), ("destination host", "dst_ip"),
         ("source network", "host(network(try_cast(src_ip || case when v6 then '/64' else '/24' end as inet)))"),
         ("destination network", "host(network(try_cast(dst_ip || case when v6 then '/64' else '/24' end as inet)))")]
@@ -356,7 +371,7 @@ for fg in FLAGS:
     # and 1 hold 5% of an hour; compare flagged rows with all rows.
     edge = con.execute(f"""select avg((minute(to_timestamp(ts)) in (59, 0, 1))::int) filter (where {fg}),
                                   avg((minute(to_timestamp(ts)) in (59, 0, 1))::int)
-                           from fl where ts is not null""").fetchone()
+                           from fl where ts is not null and {scope}""").fetchone()
     if edge[0] is not None:
-        print(f"  starting in minutes :59-:01 of an hour: flagged {100 * edge[0]:.1f}%, all rows {100 * edge[1]:.1f}% (even spread 5.0%)")
+        print(f"  starting in minutes :59-:01 of an hour: flagged {100 * edge[0]:.1f}%, all rows in scope {100 * edge[1]:.1f}% (even spread 5.0%)")
     by_address(fg, scope, tot, n)
