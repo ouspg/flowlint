@@ -8,7 +8,7 @@ row's end on the same 5-tuple is a piece of the same connection. The start-time
 unit comes from its magnitude; the duration unit is the largest one (s, ms, us,
 ns) that leaves next to no rows overlapping. No flags are used, and columns are
 found by their values where possible, by name otherwise. Prints the gap
-histogram and a verdict.
+histogram and a verdict; n/a when start times are whole minutes.
 """
 
 import re
@@ -80,11 +80,15 @@ def run(con):
         ok, fm = max((share(f"try_strptime(\"{c}\", '{f}') is not null"), f) for f in fmts)
         if ok > 0.5:
             start = f"epoch_us(try_strptime(\"{c}\", '{fm}'))::double / 1e6"
-            whole = 60 if '%S' not in fm else '%f' not in fm  # v4.2: whole minutes are 60 s apart
+            whole = '%f' not in fm
             break
     if start is None:
         print(f"{name}: n/a (no start time among {tc})"); return _result(out)
-    tol = float(whole)  # whole-second (or whole-minute) timestamps: a split can look that far apart
+    # v4.2: whole-minute start times put a minute's worth of ordinary reconnections within
+    # the tolerance, and v4.1 then took the duration unit that made every overlap vanish
+    if share(f"({start}) % 60 = 0") > 0.999 and n > 1000:
+        print(f"{name}: n/a (start times in whole minutes: gaps between rows cannot be measured)"); return _result(out)
+    tol = float(whole)  # whole-second timestamps: a split can look a second apart
 
     # end time: an end column, else start + duration in the unit that avoids overlaps
     # v4.2: an end column only when its name is an end time (not last_pkt_len), and only with a
