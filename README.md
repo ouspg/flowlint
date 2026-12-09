@@ -151,8 +151,13 @@ The reports, inputs and scripts behind the paper are in
 
 ## Citing
 
-The paper describing flowlint and its evaluation is under review, and a link to its arXiv
-version will be added here. The version it reports, v4.0, is archived on Zenodo as
+If you use flowlint, please cite the paper:
+
+> Pekka Pietikäinen. flowlint: Auditing network intrusion detection datasets from the feature
+> table alone. arXiv:2612.12931, 2026. <https://arxiv.org/abs/2612.12931>
+
+`CITATION.cff` has the same in machine-readable form; GitHub's "Cite this repository" uses it.
+The paper is under review. The version it reports, v4.0, is archived on Zenodo as
 [10.5281/zenodo.24966106](https://doi.org/10.5281/zenodo.24966106), and the reports and scripts
 behind the paper as [10.5281/zenodo.24966251](https://doi.org/10.5281/zenodo.24966251).
 

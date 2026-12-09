@@ -12,6 +12,7 @@
   "license": "Apache-2.0",
   "keywords": ["network flows", "intrusion detection datasets", "CICFlowMeter", "dataset provenance", "linter"],
   "related_identifiers": [
-    {"identifier": "https://github.com/ouspg/flowlint-repro", "relation": "isSupplementedBy", "scheme": "url"}
+    {"identifier": "https://github.com/ouspg/flowlint-repro", "relation": "isSupplementedBy", "scheme": "url"},
+    {"identifier": "arXiv:2612.12931", "relation": "isDescribedBy", "scheme": "arxiv"}
   ]
 }
