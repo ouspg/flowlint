@@ -103,6 +103,7 @@ gives the v1 to v3 identifiers.
 | E10 | infinite_rates | rates divided by a zero duration (Infinity, NaN) | v1 |
 | E11 | iat_timestamp | inter-arrival statistics that are the packet's capture time (NTLFlowLyzer) | v3-ntl |
 | E12 | time_in_features | other columns holding the row's own capture time | v3-ntl |
+| E13 | impossible_header_length | header lengths no packet can have (negative, over 150 bytes a packet), as jnetpcap returns when header objects race | v4.2 |
 | H1 | post_processing | exact duplicate rows, 5-tuples that never repeat (deduplicated or merged), a source-file column | v1 |
 | H2 | csv_format | line endings, field counts and joined files, from the raw bytes | v2 |
 | H3 | spreadsheet_row_cap | files of exactly 1,048,575 rows, cut by a spreadsheet | v2 |

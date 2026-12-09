@@ -46,7 +46,10 @@ COLUMNS = {
     "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts", "bwd_init_window_size"],
     "pkt_len_max": ["packet length max", "max packet length", "pkt len max", "flow_pkts_payload.max"],
     "pkt_len_min": ["packet length min", "min packet length", "pkt len min", "flow_pkts_payload.min"],
-    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot"],
+    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot",
+                    "fwd_total_header_bytes"],  # v4.2: NTLFlowLyzer's name
+    "bwd_hdr_len": ["bwd header length", "bwd header len", "bwd header bytes", "bwd_header_size_tot",
+                    "bwd_total_header_bytes"],  # v4.2: for E13
     "flow_iat_mean": ["iat mean", "flow iat mean", "flow_iat.avg", "packets_iat_mean"],
     "flow_iat_max": ["iat max", "flow iat max", "packets_iat_max"],
     "flow_iat_min": ["iat min", "flow iat min", "packets_iat_min"],
@@ -224,6 +227,7 @@ FLOWMETER_AS_ZFM = {
     "flow_pkts_payload.max": 'greatest("fm.orig_pay_max", "fm.resp_pay_max")',
     "flow_pkts_payload.min": 'least("fm.orig_pay_min", "fm.resp_pay_min")',
     "fwd_header_size_tot": '"fm.orig_header"',
+    "bwd_header_size_tot": '"fm.resp_header"',  # v4.2: E13 reads both directions
     "flow_iat.avg": '"fm.iat_mean" * 1e6',
     "flow_iat.max": '"fm.iat_max" * 1e6',
     "flow_iat.min": '"fm.iat_min" * 1e6',
@@ -321,7 +325,7 @@ def build_view(con, sources):
         {col('src_port', 'bigint')}, {col('dst_port', 'bigint')}, {proto},
         {text('ts_raw')}, {ts}, {dur},
         {col('fwd_pkts')}, {col('bwd_pkts')}, {col('syn')}, {col('fin')}, {col('rst')},
-        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')},
+        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')}, {col('bwd_hdr_len')},
         {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {text('source_file')},
         {col('flow_bytes_s')}, {col('flow_pkts_s')}, {col('idle_min')}, {col('active_max')},
         ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
@@ -382,7 +386,7 @@ CHECK_IDS = {
     "ipv6_zero_flags": "E1", "ipv6_protocol_0": "E2", "ipv4_frames_as_ipv6": "E3", "ipv6_milliseconds": "E4",
     "ipv6_udp_header_length": "E5", "tcp_flag_counts": "E6", "split_after_first_fin": "E7",
     "split_after_fin_exchange": "E8", "first_packet_twice": "E9", "infinite_rates": "E10",
-    "iat_timestamp": "E11", "time_in_features": "E12",
+    "iat_timestamp": "E11", "time_in_features": "E12", "impossible_header_length": "E13",
     "post_processing": "H1", "csv_format": "H2", "spreadsheet_row_cap": "H3", "rows_dropped_by_reader": "H4",
     "post_processing_tools": "H5", "pandas_index": "H6", "number_rewritten": "H7",
     "address_family": "G1", "split_gap": "G2", "ecn_order": "G3",
