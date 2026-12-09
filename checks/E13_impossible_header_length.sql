@@ -18,7 +18,10 @@
 -- Exploratory check (explore/hdr_bound.py, predictions in 6dfa905); not registered.
 -- Control: every public build on the canaries, clean; CIC-DDoS2019, 13.1 M rows.
 with r as (
-  select fwd_hdr_len fh, bwd_hdr_len bh, coalesce(fwd_pkts, 0) fp, coalesce(bwd_pkts, 0) bp,
+  -- v4.2: packet counts stay NULL when the column is missing (a 0 would make every header "without packets");
+  -- NaN header values are left out (DuckDB orders NaN above every number)
+  select case when isfinite(fwd_hdr_len) then fwd_hdr_len end fh, case when isfinite(bwd_hdr_len) then bwd_hdr_len end bh,
+         fwd_pkts fp, bwd_pkts bp,
          coalesce(v6, false) v6,
          case when not coalesce(v6, false) then
            try_cast(split_part(dst_ip, '.', 1) as bigint) * 16777216 + try_cast(split_part(dst_ip, '.', 2) as bigint) * 65536
@@ -33,7 +36,8 @@ a as (
 b as (
   select *, coalesce(fneg or bneg or nopk or big, false) bad,
          -- the CIC-DDoS2019 pattern: the forward total is a times the address plus -1 to 60 bytes a packet
-         coalesce(fh < 0 and d32 <> 0 and round(fh / d32) between 1 and fp
+         -- (any impossible total: an address under 128.0.0.0 is a positive int32)
+         coalesce((fh < 0 or (fp > 0 and fh / fp > 150)) and d32 <> 0 and round(fh / d32) between 1 and fp
                   and fh - round(fh / d32) * d32 between -(fp - round(fh / d32)) and 60 * (fp - round(fh / d32)), false) addr,
          coalesce(fp > 0 and fh = -fp, false) m1
   from a),
@@ -49,6 +53,6 @@ select 'impossible_header_length',
        k, n,
        case when n = 0 then 'no header-length column'
             else printf('%d rows with a header length no packet can have: %d negative, %d over 150 bytes a packet (IPv4), %d with a header on a direction without packets', k, neg, ovr, np)
-              || case when ad + m1 >= 5 and ad + m1 >= 0.5 * neg then printf('; %d forward totals are a flow''s destination address read as a 32-bit integer (with 8 or -1 for other packets), %d are -1 a packet: the jnetpcap pattern of CIC-DDoS2019', ad, m1) else '' end
+              || case when ad + m1 >= 5 and ad + m1 >= 0.5 * k then printf('; %d forward totals are a flow''s destination address read as a 32-bit integer (with 8 or -1 for other packets), %d are -1 a packet: the jnetpcap pattern of CIC-DDoS2019', ad, m1) else '' end
        end
 from s;

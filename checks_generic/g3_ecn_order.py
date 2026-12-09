@@ -83,7 +83,7 @@ def run(con):
         # v4.2: as double, so that 6.0 (a float column) is TCP too
         tcp = f"""where coalesce(try_cast("{pcol}" as double) = 6, lower("{pcol}"::varchar) = 'tcp')"""
     n, hs, ecn, bad = con.execute(f"""select count(*), count(*) filter (where {syn} = {pk} and {pk} > 0),
-        count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} + {ece} > 0),
+        count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} + {ece} > 0 and {cwr} >= 0 and {ece} >= 0),  -- v4.2: placeholders out
         count(*) filter (where {syn} = {pk} and {pk} > 0 and {cwr} > {ece} and {cwr} >= 0 and {ece} >= 0) from t {tcp}""").fetchone()
     # v4.2: a negative placeholder (ECE -1) is no violation: it was counted in bad but not in ecn
     print(f"  {n} {'TCP ' if tcp else ''}rows, {hs} handshake-only, {ecn} of them with ECN flags, {bad} with CWR > ECE")

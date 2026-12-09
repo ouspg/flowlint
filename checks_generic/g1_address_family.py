@@ -61,7 +61,9 @@ def run(con):
     # protocol column: the column (any type) holding 6/17 or tcp/udp for most rows
     # v4.2: a number written as 6.0 (a float column: pandas, or a column with NaN) reads as 6
     def pnorm(c):
-        return f"coalesce(try_cast(try_cast(\"{c}\" as double) as bigint)::varchar, lower(\"{c}\"::varchar))"
+        # v4.2: whole numbers only; the cast to bigint rounds, so 6.4 would pass as TCP
+        return (f"coalesce(case when try_cast(\"{c}\" as double) % 1 = 0 then try_cast(try_cast(\"{c}\" as double) as bigint)::varchar end, "
+                f"lower(\"{c}\"::varchar))")
 
     def protoish(c):
         return share(f"{pnorm(c)} in ('6','17','tcp','udp','1','58','icmp','0')")

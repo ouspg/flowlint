@@ -14,9 +14,10 @@ select 'timestamps_out_of_range',
        count(*) filter (where bad), count(*),
        printf('%d flows start more than 400 days from the median (%s)', count(*) filter (where bad),
               strftime(to_timestamp((select med from m)), '%Y-%m-%d'))
-         -- v4.2: a time past what to_timestamp takes (a garbage 1e20) is printed as a number, not an error
-         || coalesce(': ' || case when abs(min(ts) filter (where bad)) < 1e13 then strftime(to_timestamp(min(ts) filter (where bad)), '%Y-%m-%d') else printf('%g s', min(ts) filter (where bad)) end || ' to '
-                     || case when abs(max(ts) filter (where bad)) < 1e13 then strftime(to_timestamp(max(ts) filter (where bad)), '%Y-%m-%d') else printf('%g s', max(ts) filter (where bad)) end
+         -- v4.2: a time past what to_timestamp takes (a garbage 1e20; its ceiling is about 9.2e12 s) is printed
+         -- as a number, not an error; 2.5e11 s keeps the year four digits
+         || coalesce(': ' || case when abs(min(ts) filter (where bad)) < 2.5e11 then strftime(to_timestamp(min(ts) filter (where bad)), '%Y-%m-%d') else printf('%g s', min(ts) filter (where bad)) end || ' to '
+                     || case when abs(max(ts) filter (where bad)) < 2.5e11 then strftime(to_timestamp(max(ts) filter (where bad)), '%Y-%m-%d') else printf('%g s', max(ts) filter (where bad)) end
                      || '; protocols ' || (select string_agg(p || ' ' || n, ', ' order by n desc)
                                            from (select coalesce(proto::varchar, '?') p, count(*) n
                                                  from o where bad group by 1))

@@ -203,7 +203,7 @@ if a.rt_list:
 # 2 s of (one wrong duration no longer sets the cap and turns the continuation flag off).
 con.execute("""create table tcp as
 with d as (select duration_us, duration_us - lag(duration_us) over (order by duration_us) gap
-           from t where proto = 6 and duration_us is not null)
+           from t where proto = 6 and isfinite(duration_us))  -- v4.2: one NaN would set the cap
 select (select count(syn) = 0 or avg((syn = 0)::int) > 0.5 from t where proto = 6) broken,
        coalesce((select max(duration_us) from d where gap <= 2e6), (select max(duration_us) from d)) / 1e6 cap""")
 con.execute("""create table fl as

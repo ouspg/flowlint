@@ -76,23 +76,24 @@ for c in cols:
     groups.setdefault(key, {})[STAT[s[0]]] = c
 
 TOL = "(1e-6 + 1e-6 * greatest(abs({a}), abs({b})))"
+FIN = "isfinite({a}) and isfinite({b}) and "  # NaN orders above every number
 rules = []  # (description, condition, columns shown)
 for key, g in sorted(groups.items()):
     lo, hi, mu, sd = (g.get(k) for k in ("min", "max", "mean", "std"))
     label = " ".join(key)
     if lo and hi:
-        rules.append((f"{label}: min > max", f"{q(lo)} - {q(hi)} > " + TOL.format(a=q(lo), b=q(hi)), [lo, hi]))
+        rules.append((f"{label}: min > max", FIN.format(a=q(lo), b=q(hi)) + f"{q(lo)} - {q(hi)} > " + TOL.format(a=q(lo), b=q(hi)), [lo, hi]))
     if lo and mu:
-        rules.append((f"{label}: mean < min", f"{q(lo)} - {q(mu)} > " + TOL.format(a=q(lo), b=q(mu)), [lo, mu]))
+        rules.append((f"{label}: mean < min", FIN.format(a=q(lo), b=q(mu)) + f"{q(lo)} - {q(mu)} > " + TOL.format(a=q(lo), b=q(mu)), [lo, mu]))
     if hi and mu:
-        rules.append((f"{label}: mean > max", f"{q(mu)} - {q(hi)} > " + TOL.format(a=q(mu), b=q(hi)), [mu, hi]))
+        rules.append((f"{label}: mean > max", FIN.format(a=q(mu), b=q(hi)) + f"{q(mu)} - {q(hi)} > " + TOL.format(a=q(mu), b=q(hi)), [mu, hi]))
     if sd:
         rules.append((f"{label}: std < 0", f"{q(sd)} < -1e-9", [sd]))
     if sd and lo and hi:
         # Released files often hold numbers rounded to three significant figures (H7):
         # each of the three values may be off by half a unit in the third figure.
         rules.append((f"{label}: std > range/sqrt(2)",
-                      f"{q(sd)} - ({q(hi)} - {q(lo)}) * 0.70711 > 1e-6 + 0.005 * (abs({q(sd)}) + abs({q(hi)}) + abs({q(lo)}))",
+                      f"isfinite({q(sd)}) and isfinite({q(hi)}) and isfinite({q(lo)}) and {q(sd)} - ({q(hi)} - {q(lo)}) * 0.70711 > 1e-6 + 0.005 * (abs({q(sd)}) + abs({q(hi)}) + abs({q(lo)}))",
                       [lo, hi, sd]))
 
 SIZE = {"len", "length", "bytes", "byts", "pkts", "packets", "packet", "pkt", "header", "hdr", "size", "count",
@@ -104,7 +105,7 @@ for c in cols:
     tk = set(toks(c))
     if c in num and tk & SIZE and not tk & NOTSIZE:
         rules.append((f"{c}: negative", f"{q(c)} < 0", [c]))
-        rules.append((f"{c}: 2^60 or more (wrapped around)", f"{q(c)} >= 1.152921504606847e18", [c]))
+        rules.append((f"{c}: 2^60 or more (wrapped around)", f"isfinite({q(c)}) and {q(c)} >= 1.152921504606847e18", [c]))
 
 # Smallest packet of TCP rows (IP or frame bytes) under the 40-byte minimum.
 pcol = next((c for c in cols if squash(c) in ("protocol", "proto", "ipprot")), None)
@@ -112,7 +113,7 @@ minlen = next((c for c in cols if c in num and squash(c) in (
     "packetlengthmin", "minpacketlength", "pktlenmin", "fmlenmin", "bidirectionalminps")), None)
 tcp = None
 if pcol:
-    tcp = f"""coalesce(try_cast({q(pcol)} as bigint) = 6, lower({q(pcol)}::varchar) = 'tcp')"""
+    tcp = f"""coalesce(try_cast({q(pcol)} as double) = 6, lower({q(pcol)}::varchar) = 'tcp')"""
 if tcp and minlen:
     n, hdr = con.execute(f"select count(*), count(*) filter (where {q(minlen)} between 40 and 66) from t where {tcp}").fetchone()
     if n and hdr / n >= 0.5:

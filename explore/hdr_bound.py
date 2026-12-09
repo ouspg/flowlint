@@ -93,9 +93,9 @@ def main():
     con.execute("create temp table x as " + " union all ".join(parts))
     con.execute(f"""create temp table b as select *,
         case when h < 0 then 'negative'
-             when coalesce(n, 0) = 0 and h <> 0 then 'no packets'
+             when n = 0 and h <> 0 then 'no packets'  -- v4.2: a missing packet count is not 0
              when not v6 and n > 0 and h / n > {BOUND} then 'over {BOUND}/pkt' end k
-        from x where h is not null""")
+        from x where isfinite(h)""")
     fit = lambda a: (f"({a} is not null and {a} <> 0 and round(h / {a}) between 1 and n"
                      f" and h - round(h / {a}) * {a} between -(n - round(h / {a})) and 60 * (n - round(h / {a})))")
     benign = "label in ('BENIGN', 'NORMAL', '0', 'BENIGNTRAFFIC', 'BENIGN_TRAFFIC')"
