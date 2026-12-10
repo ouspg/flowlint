@@ -14,13 +14,14 @@ with c as (
   window w as (partition by least(src_ip || '#' || src_port, dst_ip || '#' || dst_port),
                             greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port)
                order by ts, duration_us desc, hash(f))),
--- v4.2: the timeout is the longest TCP duration that another TCP row comes within 2 s of: a
--- timeout caps many rows, while one wrong duration (or a long UDP flow) stands alone and
--- would otherwise set the cap and silence the check. With no such pair, the longest.
-d as (select duration_us, duration_us - lag(duration_us) over (order by duration_us) gap
-      from f where proto = 6 and isfinite(duration_us)),  -- v4.2: one NaN would set the cap
-cap as (select coalesce((select max(duration_us) from d where gap <= 2e6),
-                        (select max(duration_us) from d)) / 1e6 cap_s,
+-- The flow timeout bounds every flow's duration, so the longest duration estimates it: when
+-- flows were cut at the timeout, the longest lies within a packet gap of it; when none reached
+-- it, the estimate is low but there are no cuts to find. A duration past the true timeout (a
+-- wrong value) raises the estimate and silences the check, a false clean rather than a false
+-- fire. v4.2: non-finite durations are no duration (one NaN set the cap). A 5af146a rule that
+-- took the cap from durations that recur was dropped before release: its 2 s neighbor test
+-- found a timeout of 1685 s in BCCC's sparse tail and fired there.
+cap as (select max(duration_us) filter (where isfinite(duration_us)) / 1e6 cap_s,
               -- SYN counter broken (as E6 tcp_flag_counts): CICFlowMeter V3 counts 1 on
               -- SYN-less continuations and 0 on the opening flow, so the SYN test is dropped.
               -- v4.2: no SYN column counts as broken (timing alone), as in l2flags; NULL made every row clean.
