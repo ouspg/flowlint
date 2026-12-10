@@ -34,8 +34,19 @@ def run(con):
         out.append(" ".join(str(x) for x in a))
 
     # v4.2: the 400,000 rows with the smallest row hash, the same on every run (a seeded
-    # reservoir sample depends on the order a parallel scan feeds it)
-    con.execute("create or replace temp table t as select * from rawt order by hash(rawt) limit 400000")
+    # reservoir sample depends on the order a parallel scan feeds it). Two passes: the smallest
+    # hashes alone first, since DuckDB's top-N kept whole rows and ran out of memory at 48 GB on
+    # 63 million rows (Liu et al.'s CSE-CIC-IDS2018); with top-N off, the sort did not spill.
+    # Filter pushdown is off for the second pass: pushed below the union of files, the filter
+    # hashed some rows in a file's own column types (DuckDB 2.0.1), and other rows came back.
+    cut = con.execute("select max(h) from (select hash(rawt) h from rawt order by h limit 400000)").fetchone()[0]
+    dis = con.execute("select current_setting('disabled_optimizers')").fetchone()[0]
+    con.execute(f"set disabled_optimizers = '{','.join(filter(None, [dis, 'filter_pushdown']))}'")
+    try:
+        con.execute(f"create or replace temp table t as select * from rawt where hash(rawt) <= {'null' if cut is None else cut} "
+                    "order by hash(rawt) limit 400000")
+    finally:
+        con.execute(f"set disabled_optimizers = '{dis}'")
     cols = con.execute("describe t").fetchall()
     txt = [c for c, ty, *_ in cols if ty == 'VARCHAR']
     num = [c for c, ty, *_ in cols if re.match(r'(BIG|SMALL|TINY|U)?INT|DOUBLE|FLOAT|DECIMAL|HUGEINT', ty)]
