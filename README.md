@@ -155,7 +155,7 @@ whether it moves a number in the paper:
   changes no verdict in the paper's tables. Apart from the new E13, only G2 changes verdict
   (next item). Elsewhere, counts move by a few rows where row-hash tie-breaks reorder exact
   ties (D2, E7, G2). Liu et al.'s CSE-CIC-IDS2018 is not in this comparison: v4.1 and v4.2
-  both run out of memory on it at 48 GB.
+  both run out of memory on it at 48 GB with DuckDB's default thread count (see above).
 - G2 breaks ties by a row hash. In v4.1 two runs could differ by a few hundred rows
   (425,260 and 425,112 on CIC-IDS2017 as released). G2 now gives n/a when start times are
   whole minutes, since gaps between rows cannot be measured there. On CIC-IDS2017 as released

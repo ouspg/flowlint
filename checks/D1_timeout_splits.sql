@@ -18,9 +18,9 @@ with c as (
 -- flows were cut at the timeout, the longest lies within a packet gap of it; when none reached
 -- it, the estimate is low but there are no cuts to find. A duration past the true timeout (a
 -- wrong value) raises the estimate and silences the check, a false clean rather than a false
--- fire. v4.2: non-finite durations are no duration (one NaN set the cap). A 5af146a rule that
--- took the cap from durations that recur was dropped before release: its 2 s neighbor test
--- found a timeout of 1685 s in BCCC's sparse tail and fired there.
+-- fire. v4.2: non-finite durations are no duration (one NaN set the cap). A rule tried
+-- during v4.2 took the cap from durations that recur. It was dropped before release: its
+-- 2 s neighbor test found a timeout of 1685 s in BCCC's sparse tail and fired there.
 cap as (select max(duration_us) filter (where isfinite(duration_us)) / 1e6 cap_s,
               -- SYN counter broken (as E6 tcp_flag_counts): CICFlowMeter V3 counts 1 on
               -- SYN-less continuations and 0 on the opening flow, so the SYN test is dropped.

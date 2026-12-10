@@ -199,13 +199,11 @@ if a.rt_list:
         (select t2.rid, coalesce(s.rt, false) rs, coalesce(d.rt, false) rd from t t2
          left join rt s on s.ip = t2.src_ip left join rt d on d.ip = t2.dst_ip) x where x.rid = t.rid""")
 
-# v4.2: the timeout as D1 takes it, the longest TCP duration another TCP row comes within
-# 2 s of (one wrong duration no longer sets the cap and turns the continuation flag off).
-con.execute("""create table tcp as
-with d as (select duration_us, duration_us - lag(duration_us) over (order by duration_us) gap
-           from t where proto = 6 and isfinite(duration_us))  -- v4.2: one NaN would set the cap
-select (select count(syn) = 0 or avg((syn = 0)::int) > 0.5 from t where proto = 6) broken,
-       coalesce((select max(duration_us) from d where gap <= 2e6), (select max(duration_us) from d)) / 1e6 cap""")
+# The timeout bounds every flow's duration, so the longest TCP duration estimates it, as in v4.1
+# (D1 takes it over all rows). v4.2: non-finite durations ignored, since one NaN set the cap.
+con.execute("""create table tcp as select (count(syn) = 0 or avg((syn = 0)::int) > 0.5) broken,
+                                         max(duration_us) filter (where isfinite(duration_us)) / 1e6 cap
+               from t where proto = 6""")
 con.execute("""create table fl as
 with b as (
   select *, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
