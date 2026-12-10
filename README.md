@@ -142,9 +142,40 @@ changes and predictions up to v2; the later registrations below list their own.
 | `v3-ntl` | [osf.io/r94pw](https://osf.io/r94pw) | BCCC-CIC-IDS2017 (NTLFlowLyzer) |
 | `v4.0` | [osf.io/tbrxe](https://osf.io/tbrxe) | CIC-IDS2017 captures re-extracted, BCCC-CSE-CIC-IDS2018, HIKARI-2021 |
 
-The paper reports tag `v4.0`. `master` is the current version: tag `v4.1` added the fixes
-found by osf.io/tbrxe, which were not registered. Its verdict changes against v4.0 are listed
-in flowlint-repro (`reports/v4.1/verdict-diff-vs-v4.0.txt`).
+### Since the paper
+
+The paper reports tag `v4.0`. The two versions after it were not registered. Tag `v4.1` added
+the fixes found by osf.io/tbrxe, and its verdict changes against v4.0 are listed in
+flowlint-repro (`reports/v4.1/verdict-diff-vs-v4.0.txt`). Tag `v4.2`, the current `master`,
+adds fixes from code reviews, one check and three explore scripts. What v4.2 changes, and
+whether it moves a number in the paper:
+
+- Checks give n/a instead of clean, or an error, when the columns they need are missing or
+  empty, and they leave out NaN and out-of-range values. Run over the paper's datasets, v4.2
+  changes no verdict in the paper's tables. Apart from the new E13, only G2 changes verdict
+  (next item). Elsewhere, counts move by a few rows where row-hash tie-breaks reorder exact
+  ties (D2, E7, G2). Liu et al.'s CSE-CIC-IDS2018 is not in this comparison: v4.1 and v4.2
+  both run out of memory on it at 48 GB.
+- G2 breaks ties by a row hash. In v4.1 two runs could differ by a few hundred rows
+  (425,260 and 425,112 on CIC-IDS2017 as released). G2 now gives n/a when start times are
+  whole minutes, since gaps between rows cannot be measured there. On CIC-IDS2017 as released
+  and on InSDN it goes from fire to n/a. The paper reports no G2 result for either.
+- E13 impossible_header_length is new: header lengths no packet can have. It fires on 13.1
+  million rows of CIC-DDoS2019. In 2.9 million of them the forward header length holds the
+  flow's destination address, which is the victim and so gives away the label. It was found
+  after the paper and is exploratory. The predictions were committed before the run over the
+  paper's datasets (`explore/hdr_bound.py`, results in `explore/hdr_bound.md`).
+- `explore/fmn_vs_zfm.py` matches the two Zeek runs on uid, or else on the 5-tuple, start time
+  and history, leaving out rows that share a key. The registered H4b comparison matched on
+  5-tuple and start time alone, which paired a few connections crosswise on Thursday and
+  Friday of CIC-IDS2017. The paper's "all but 102 of the 2,110,405 connections" becomes 92 of
+  2,110,387, all of them ICMP (flowlint-repro, `reports/tbrxe/A4/h4b2-reg.out`, next to the
+  registered output).
+- `bmatch.py` breaks score ties by label, and `l2flags.py` compares the hour-edge rows with
+  all rows in scope. Recomputed with v4.2, the paper's split-flag scores on CIC-IDS2017 come
+  out identical, from the released flags and from flags recomputed by v4.2. The hour-edge
+  shares of flagged rows are unchanged. The share of all rows they are compared with moves by
+  at most 0.2 points (5.8% to 6.0% on CIC-IDS2017).
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
