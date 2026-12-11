@@ -18,7 +18,8 @@ sp0 as (select s, n from r, st where n >= greatest(20, 20 * med)),
 -- Spike seconds less than 5 s apart are one event (a boundary spills into the next second).
 ev as (select s, n, sum(new_ev) over (order by s) e
        from (select s, n, coalesce(s - lag(s) over (order by s) > 5, true)::int new_ev from sp0)),
-sp as (select min(s) s, sum(n) n, (min(s) % 1800) < 6 aligned from ev group by e),
+-- v4.2: modulo kept non-negative, so that a pre-1970 (garbage) time is not 'aligned'
+sp as (select min(s) s, sum(n) n, ((min(s) % 1800) + 1800) % 1800 < 6 aligned from ev group by e),
 g as (select round((s - lag(s) over (order by s)) / 5) * 5 gap_s from sp),
 grid as (select gap_s, count(*) k from g where gap_s >= 60 group by 1 order by k desc, gap_s limit 1),
 agg as (
@@ -27,14 +28,19 @@ agg as (
          string_agg(case when not aligned then strftime(to_timestamp(s), '%Y-%m-%d %H:%M:%SZ') end, ', ' order by n desc, s) other_list
   from sp)
 select 'file_boundaries',
-       case when (select count(*) from r) = 0 then 'n/a'
+       -- v4.2: n/a when the columns are missing; no reversed SYN-less rows at all is clean
+       case when (select count(*) from f where proto = 6 and syn is not null and src_port is not null
+                                          and dst_port is not null and ts is not null) = 0 then 'n/a'
             when (select minute_share from res) > 0.5 then 'n/a'
             when aligned_n >= 2 or coalesce((select k from grid), 0) >= 2 then 'fire'
             when spikes > 0 then 'info' else 'clean' end,
        spikes, (select secs from st),
-       case when (select minute_share from res) > 0.5 then 'timestamps are whole minutes: boundaries cannot be seen'
+       case when (select count(*) from f where proto = 6 and syn is not null and src_port is not null
+                                          and dst_port is not null and ts is not null) = 0
+                 then 'no TCP rows with SYN counts, ports and timestamps'  -- v4.2
+            when (select minute_share from res) > 0.5 then 'timestamps are whole minutes: boundaries cannot be seen'
             else printf('%d spike events (seconds >=20x median %.0f): at full/half hour: %s; grid: %s; others (traffic bursts?): %s',
-                        spikes, (select med from st), coalesce(aligned_list, 'none'),
+                        spikes, coalesce((select med from st), 0), coalesce(aligned_list, 'none'),
                         coalesce((select printf('every %d s, %d events', gap_s::int, k + 1) from grid where k >= 2), 'none'),
                         coalesce(left(other_list, 400), 'none')) end
 from agg;

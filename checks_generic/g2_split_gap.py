@@ -1,6 +1,5 @@
-"""Generic check (v4): one generic check for connections split into several rows (C13, C14, C15, C27).
-
-    split_gap.py NAME GLOB
+"""Generic check G2 split_gap: connections split into several rows (D1, D2, E7, E8 as
+one extractor-independent check). Run by flowlint.py on the view rawt.
 
 For TCP rows, groups by the 5-tuple (either direction) and measures the gap
 between the end of one row and the start of the next. A client reuses a source
@@ -9,7 +8,7 @@ row's end on the same 5-tuple is a piece of the same connection. The start-time
 unit comes from its magnitude; the duration unit is the largest one (s, ms, us,
 ns) that leaves next to no rows overlapping. No flags are used, and columns are
 found by their values where possible, by name otherwise. Prints the gap
-histogram and a verdict.
+histogram and a verdict; n/a when start times are whole minutes.
 """
 
 import re
@@ -48,7 +47,9 @@ def run(con):
     named_addrs = [c for c in addrs if re.search(r'ip|addr|_h$|host', c, re.I) and not re.search(r'mac|oui', c, re.I)]
     if len(named_addrs) >= 2:
         addrs = named_addrs
-    ports = [c for c, ty in cols if re.search(r'port|^[sd]port$|_p$', c, re.I) and re.match(num_t, ty)]
+    # v4.2: a port column by its name's last word (transport_protocol or reported_x are not ports)
+    ports = [c for c, ty in cols if re.search(r'(^|[_.\s])(src|dst|orig|resp|source|destination|s|d)?[_.\s]?port$|^[sd]port$|_p$', c, re.I)
+             and re.match(num_t, ty)]
     pcs = [c for c, ty in cols if re.search(r'^proto|protocol$', c, re.I)]
     if len(addrs) < 2 or len(ports) < 2 or not pcs:
         print(f"{name}: n/a (addresses {addrs}, ports {ports}, protocol {pcs})"); return _result(out)
@@ -57,9 +58,9 @@ def run(con):
     # start time: numeric epoch in some unit, or text
     tc = [c for c, ty in cols if re.search(r'start|stamp|^ts$|^time$|first_seen', c, re.I)
           and not re.search(r'last|end|src2dst|dst2src', c, re.I)]
-    start, whole = None, False
+    start, whole, div = None, False, None
     fmts = ['%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S', '%d/%m/%Y %I:%M:%S %p', '%d/%m/%Y %H:%M:%S',
-            '%m/%d/%Y %H:%M:%S', '%d/%m/%Y %H:%M']
+            '%m/%d/%Y %H:%M:%S', '%d/%m/%Y %H:%M', '%m/%d/%Y %H:%M']
     for c in tc:
         ty = dict(cols)[c]
         if re.match(num_t, ty) or ty.startswith('TIMESTAMP'):
@@ -68,7 +69,10 @@ def run(con):
                 whole = share(f"epoch_us(\"{c}\") % 1000000 = 0") > 0.999 and n > 1000
             else:
                 m = con.execute(f"select median(\"{c}\") from t").fetchone()[0]
-                div = next(d for lim, d in ((1e17, 1e9), (1e14, 1e6), (1e11, 1e3), (0, 1)) if m >= lim)
+                if m is None:  # v4.2: an all-null column is no start time (was a TypeError)
+                    continue
+                # v4.2: seconds for a median below 0 too (was StopIteration)
+                div = next((d for lim, d in ((1e17, 1e9), (1e14, 1e6), (1e11, 1e3)) if m >= lim), 1)
                 start = f"\"{c}\"::double / {div}"
                 whole = div == 1 and share(f"\"{c}\"::double % 1 = 0") > 0.999 and n > 1000
             break
@@ -80,41 +84,59 @@ def run(con):
             break
     if start is None:
         print(f"{name}: n/a (no start time among {tc})"); return _result(out)
-    tol = 1.0 if whole else 0.0  # whole-second timestamps: a split can look a second apart
+    # v4.2: whole-minute start times put a minute's worth of ordinary reconnections within
+    # the tolerance, and v4.1 then took the duration unit that made every overlap vanish
+    if share(f"({start}) % 60 = 0") > 0.999 and n > 1000:
+        print(f"{name}: n/a (start times in whole minutes: gaps between rows cannot be measured)"); return _result(out)
+    tol = float(whole)  # whole-second timestamps: a split can look a second apart
 
     # end time: an end column, else start + duration in the unit that avoids overlaps
-    ec = [c for c, ty in cols if re.search(r'^last|end.?time|lasttime|last_seen|timestamplast', c, re.I)
+    # v4.2: an end column only when its name is an end time (not last_pkt_len), and only with a
+    # numeric start column, whose unit it shares; the duration expression and its name are kept apart.
+    ec = [c for c, ty in cols if re.search(r'^last$|^last_?(seen|time|ts|timestamp)$|end.?time|lasttime|timestamplast', c, re.I)
           and not re.search(r'src2dst|dst2src', c, re.I) and re.match(num_t, ty)]
     dc = [c for c, ty in cols if re.search(r'dur', c, re.I) and not re.search(r'src2dst|dst2src', c, re.I)
           and re.match(num_t + r'|INTERVAL', ty)]
-    if ec:  # an end time in the start column's unit: express it as a duration in seconds
-        sc = re.search(r'"([^"]+)"', start).group(1)
-        dc = [f'{ec[0]}"::double - "{sc}']
+    dexpr, dname, named = None, None, None
+    if ec and div is not None:  # end - start, in seconds
+        dexpr, dname, named = f'"{ec[0]}"::double / {div} - {start}', ec[0], 1
+    elif dc:
+        dname = dc[0]
+        if dict(cols)[dc[0]] == 'INTERVAL':  # v4.2: an INTERVAL does not cast to double
+            dexpr, named = f'epoch("{dc[0]}")', 1
+        else:
+            dexpr = f'"{dc[0]}"::double'
     # v4.1: a row that starts with a SYN is a new attempt (a retry after a rejected one), not a piece
     sync = [c for c, ty in cols if re.search(r'syn', c, re.I) and not re.search(r'fwd|bwd|src2dst|dst2src', c, re.I)
             and re.match(num_t, ty)]
+    sync.sort(key=lambda c: bool(re.search(r'orig|resp', c, re.I)))  # v4.2: a flow total before a one-side count
     hist = [c for c, ty in cols if c.lower() == 'history' and ty == 'VARCHAR']
     syn = (f'coalesce("{sync[0]}", 0) > 0' if sync else
            f"regexp_matches(coalesce(\"{hist[0]}\", ''), '^\\^?S')" if hist else 'false')
+    # v4.2: '#' between address and port (IPv6 addresses hold ':'); a protocol written as 6.0
+    # (a float column) is TCP too; h breaks ties in start time, so that reruns agree.
     con.execute(f"""create or replace temp table k as select {syn} syn,
-        least(\"{sa}\"::varchar || ':' || \"{sp}\", \"{da}\"::varchar || ':' || \"{dp}\") a,
-        greatest(\"{sa}\"::varchar || ':' || \"{sp}\", \"{da}\"::varchar || ':' || \"{dp}\") b,
-        {start} s, {f'"{dc[0]}"::double' if dc else 'null'} d
-        from t where lower(\"{pc}\"::varchar) in ('6', 'tcp')""")
+        least(\"{sa}\"::varchar || '#' || \"{sp}\", \"{da}\"::varchar || '#' || \"{dp}\") a,
+        greatest(\"{sa}\"::varchar || '#' || \"{sp}\", \"{da}\"::varchar || '#' || \"{dp}\") b,
+        {start} s, {dexpr or 'null'} d, hash(t) h
+        from t where try_cast(\"{pc}\" as double) = 6 or lower(\"{pc}\"::varchar) = 'tcp'""")
     def overlap(div, slack=1.0):
         return con.execute(f"""select avg((g < -{slack} - {tol})::int) from (
-            select s - lag(s + coalesce(d, 0) / {div}) over (partition by a, b order by s, d) g from k) where g is not null""").fetchone()[0] or 0
+            select s - lag(s + coalesce(d, 0) / {div}) over (partition by a, b order by s, d, h) g from k) where g is not null""").fetchone()[0] or 0
 
 
     # the unit a duration column's name states, else the largest unit that leaves next to no rows overlapping
-    print(f"    columns: {sa} {sp} -> {da} {dp}, protocol {pc}, start {start}, duration {dc[0] if dc else None}")
-    named = next((v for pat, v in ((r'_ms$|\(ms\)', 1e3), (r'_us$|\(us\)', 1e6), (r'_ns$', 1e9)) if dc and re.search(pat, dc[0])), None)
+    print(f"    columns: {sa} {sp} -> {da} {dp}, protocol {pc}, start {start}, duration {dname}")
+    if not con.execute("select count(*) from k").fetchone()[0]:  # v4.2: no TCP rows is n/a, not clean
+        print(f"{name}: n/a (no TCP rows)"); return _result(out)
+    named = named or next((v for pat, v in ((r'_ms$|\(ms\)', 1e3), (r'_us$|\(us\)', 1e6), (r'_ns$', 1e9))
+                           if dname and re.search(pat, dname, re.I)), None)
     unit = named or next((div for div in (1, 1e3, 1e6, 1e9) if overlap(div) < 0.01), None)
     ov = overlap(unit) if unit else None
     if unit is None or ov >= 0.01:
         print(f"{name}: n/a (rows on one 5-tuple overlap{f' on {ov:.1%} of repeats with the named unit' if unit else ' whatever the duration unit'})"); return _result(out)
-    con.execute(f"""create or replace temp table g as select *, s - lag(s + coalesce(d, 0) / {unit}) over (partition by a, b order by s, d) g,
-        lag(coalesce(d, 0) / {unit}) over (partition by a, b order by s, d) pd from k""")
+    con.execute(f"""create or replace temp table g as select *, s - lag(s + coalesce(d, 0) / {unit}) over (partition by a, b order by s, d, h) g,
+        lag(coalesce(d, 0) / {unit}) over (partition by a, b order by s, d, h) pd from k""")
     h = con.execute(f"""select count(*), count(g),
         count(*) filter (where g between -0.001 - {tol} and 0.01 + {tol} and not syn),
         count(*) filter (where g > 0.01 + {tol} and g <= 0.1 + {tol} and not syn),

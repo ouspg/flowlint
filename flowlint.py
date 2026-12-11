@@ -3,11 +3,12 @@
 
     flowlint.py FILE_OR_GLOB [FILE_OR_GLOB ...] [--name NAME] [--json]
 
-Reads CSV (optionally gzipped) or Parquet with DuckDB, maps the columns of the
-CICFlowMeter lineages (original, Engelen, Huang, LSPR, CIC-IDS2017's
-space-prefixed names) onto one normalised view `f`, then runs every
-checks/*.sql against it. Each check returns rows of
-(check, verdict, affected, total, detail) with verdict fire, clean or n/a;
+Reads CSV (optionally gzipped), Parquet or Zeek JSON logs (*.log, *.log.gz) with
+DuckDB, maps the columns of the CICFlowMeter lineages (original, Engelen, Huang,
+LSPR, CIC-IDS2017's space-prefixed names) onto one normalised view `f`, then runs
+every checks/*.sql against it, checks_zeek/*.sql against Zeek conn logs, and
+checks_generic/ against any input. Each check returns rows of
+(check, verdict, affected, total, detail) with verdict fire, info, clean or n/a;
 a check whose columns are missing reports n/a.
 """
 import os
@@ -45,7 +46,10 @@ COLUMNS = {
     "bwd_init_win": ["bwd tcp init win bytes", "bwd init win bytes", "init_win_bytes_backward", "init bwd win byts", "bwd_init_window_size"],
     "pkt_len_max": ["packet length max", "max packet length", "pkt len max", "flow_pkts_payload.max"],
     "pkt_len_min": ["packet length min", "min packet length", "pkt len min", "flow_pkts_payload.min"],
-    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot"],
+    "fwd_hdr_len": ["fwd header length", "fwd header len", "fwd header bytes", "fwd_header_size_tot",
+                    "fwd_total_header_bytes"],  # v4.2: NTLFlowLyzer's name
+    "bwd_hdr_len": ["bwd header length", "bwd header len", "bwd header bytes", "bwd_header_size_tot",
+                    "bwd_total_header_bytes"],  # v4.2: for E13
     "flow_iat_mean": ["iat mean", "flow iat mean", "flow_iat.avg", "packets_iat_mean"],
     "flow_iat_max": ["iat max", "flow iat max", "packets_iat_max"],
     "flow_iat_min": ["iat min", "flow iat min", "packets_iat_min"],
@@ -77,6 +81,10 @@ def reader(path):
     p = str(path)
     if p.endswith(".parquet") or "*.parquet" in p:
         return f"read_parquet('{p}', union_by_name = true)"
+    # v4.2: Zeek JSON logs as typed_reader reads them, so that a conn.log given directly reaches the Zeek checks
+    # (read as CSV, each JSON line was one text column and the Zeek branch was never taken).
+    if p.endswith(".log") or p.endswith(".log.gz"):
+        return f"read_json('{p}', format = 'newline_delimited', union_by_name = true)"
     return (f"read_csv('{p}', union_by_name = true, all_varchar = true, "
             f"ignore_errors = true, null_padding = true, strict_mode = false)")
 
@@ -89,7 +97,7 @@ def csv_files(sources):
         p = pathlib.Path(s)
         pats = [str(p / "*")] if p.is_dir() else [s]
         for f in sorted(f for pat in pats for f in glob.glob(pat)):
-            if re.search(r"\.csv(\.gz)?$", f, re.I) or not re.search(r"\.\w+$", f):
+            if os.path.isfile(f) and (re.search(r"\.csv(\.gz)?$", f, re.I) or not re.search(r"\.\w+$", f)):
                 yield f
 
 
@@ -105,7 +113,8 @@ def scan_csv(path):
         for n, line in enumerate(fh, 1):
             if n == 1:
                 st["bom"] = line.startswith(b"\xef\xbb\xbf")
-                header = line.rstrip(b"\r\n")
+                # v4.2: without a BOM, so that a header repeated by concatenating files still matches
+                header = line.rstrip(b"\r\n").removeprefix(b"\xef\xbb\xbf")
                 st["fields"] = header.count(b",") + 1
                 quoted = b'"' in header
             end = "crlf" if line.endswith(b"\r\n") else "lf" if line.endswith(b"\n") else "unterminated"
@@ -121,7 +130,7 @@ def scan_csv(path):
                 continue
             if not body:
                 st["blank"] += 1
-            elif body == header:
+            elif body.removeprefix(b"\xef\xbb\xbf") == header:
                 st["header_repeats"] += 1
             elif not quoted and b'"' not in body and body.count(b",") + 1 != st["fields"]:
                 st["bad_fields"] += 1
@@ -218,6 +227,7 @@ FLOWMETER_AS_ZFM = {
     "flow_pkts_payload.max": 'greatest("fm.orig_pay_max", "fm.resp_pay_max")',
     "flow_pkts_payload.min": 'least("fm.orig_pay_min", "fm.resp_pay_min")',
     "fwd_header_size_tot": '"fm.orig_header"',
+    "bwd_header_size_tot": '"fm.resp_header"',  # v4.2: E13 reads both directions
     "flow_iat.avg": '"fm.iat_mean" * 1e6',
     "flow_iat.max": '"fm.iat_max" * 1e6',
     "flow_iat.min": '"fm.iat_min" * 1e6',
@@ -245,9 +255,11 @@ def build_view(con, sources):
         extra = ", ".join(f'{e} as "{n}"' for n, e in FLOWMETER_AS_ZFM.items()
                           if n not in have and all(f'"{c}"' not in e or c in have
                                                    for c in re.findall(r'"([^"]+)"', e)))
+        # v4.2: typed, so that the arithmetic in FLOWMETER_AS_ZFM also works on a CSV (all text
+        # through reader()); and no trailing comma when every derived column is already there.
         con.execute("create or replace view raw_fm as " +
-                    " union all by name ".join(f"select * from {reader(s)}" for s in sources))
-        con.execute(f"create or replace view raw as select *, {extra} from raw_fm")
+                    " union all by name ".join(f"select * from {typed_reader(s)}" for s in sources))
+        con.execute("create or replace view raw as select *" + (f", {extra}" if extra else "") + " from raw_fm")
         con.execute("create or replace view rawt as select * from raw")
         cols = [r[0] for r in con.execute("describe raw").fetchall()]
     by_squash = {squash(c): c for c in cols}
@@ -279,15 +291,16 @@ def build_view(con, sources):
             count(*) filter (where try_cast(regexp_extract({t}, '^(\\d{{1,2}})/', 1) as int) > 12),
             count(*) filter (where try_cast(regexp_extract({t}, '^\\d{{1,2}}/(\\d{{1,2}})/', 1) as int) > 12)
             from raw""").fetchone()
-        dm = ["%m/%d/%Y", "%d/%m/%Y"] if second > 0 and first == 0 else ["%d/%m/%Y", "%m/%d/%Y"]
+        # month first only when the first field never exceeds 12 and the second does
+        dm = "%m/%d/%Y" if second > 0 and first == 0 else "%d/%m/%Y"
         ts = f"""case
           when try_cast({t} as double) > 1e14 then try_cast({t} as double) / 1e6
           when try_cast({t} as double) > 1e11 then try_cast({t} as double) / 1e3
           when try_cast({t} as double) is not null then try_cast({t} as double)
           else epoch(coalesce(
-            try_strptime({t}, '{dm[0]} %I:%M:%S %p'),
-            try_strptime({t}, '{dm[0]} %H:%M:%S'),
-            try_strptime({t}, '{dm[0]} %H:%M'),
+            try_strptime({t}, '{dm} %I:%M:%S %p'),
+            try_strptime({t}, '{dm} %H:%M:%S'),
+            try_strptime({t}, '{dm} %H:%M'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S.%g'),
             try_strptime({t}, '%Y-%m-%d %H:%M:%S.%f')))
@@ -312,7 +325,7 @@ def build_view(con, sources):
         {col('src_port', 'bigint')}, {col('dst_port', 'bigint')}, {proto},
         {text('ts_raw')}, {ts}, {dur},
         {col('fwd_pkts')}, {col('bwd_pkts')}, {col('syn')}, {col('fin')}, {col('rst')},
-        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')},
+        {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')}, {col('bwd_hdr_len')},
         {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {text('source_file')},
         {col('flow_bytes_s')}, {col('flow_pkts_s')}, {col('idle_min')}, {col('active_max')},
         ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
@@ -373,7 +386,7 @@ CHECK_IDS = {
     "ipv6_zero_flags": "E1", "ipv6_protocol_0": "E2", "ipv4_frames_as_ipv6": "E3", "ipv6_milliseconds": "E4",
     "ipv6_udp_header_length": "E5", "tcp_flag_counts": "E6", "split_after_first_fin": "E7",
     "split_after_fin_exchange": "E8", "first_packet_twice": "E9", "infinite_rates": "E10",
-    "iat_timestamp": "E11", "time_in_features": "E12",
+    "iat_timestamp": "E11", "time_in_features": "E12", "impossible_header_length": "E13",
     "post_processing": "H1", "csv_format": "H2", "spreadsheet_row_cap": "H3", "rows_dropped_by_reader": "H4",
     "post_processing_tools": "H5", "pandas_index": "H6", "number_rewritten": "H7",
     "address_family": "G1", "split_gap": "G2", "ecn_order": "G3",
@@ -408,9 +421,12 @@ def main():
     zeek = {"uid", "history", "conn_state"} <= set(cols) and not zfm(cols)
     checkdir = HERE / ("checks_zeek" if zeek else "checks")
     if zeek:
-        con.execute("""create or replace view z as select ts::double ts, uid, proto,
+        # v4.2: Zeek's JSON writer omits unset fields, so a small log can lack duration (no
+        # connection with two packets) or missed_bytes: null, not a binder error.
+        opt = lambda c, ty: f"{c}::{ty} {c}" if c in cols else f"null::{ty} {c}"
+        con.execute(f"""create or replace view z as select ts::double ts, uid, proto,
             "id.orig_h" orig_h, "id.orig_p"::bigint orig_p, "id.resp_h" resp_h, "id.resp_p"::bigint resp_p,
-            duration::double duration, history, conn_state, missed_bytes::bigint missed_bytes from raw""")
+            {opt('duration', 'double')}, history, conn_state, {opt('missed_bytes', 'bigint')} from raw""")
     # Checks that assume CICFlowMeter's column meanings are n/a on other extractors'
     # output; only those marked "-- scope: generic" (the CSV, the capture) run there.
     gated = not zeek and lineage(cols) == NOT_CIC

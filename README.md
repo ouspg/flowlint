@@ -87,7 +87,7 @@ gives the v1 to v3 identifiers.
 | D2 | split_syn_retries | retried connection attempts written as flows of their own | v1 |
 | D3 | direction_guessed | Zeek only: connections whose direction rests on Zeek's heuristics | v1 |
 | V1 | ipv6_present | no IPv6 rows at all, possibly dropped by the extractor | v1 |
-| V2 | icmp_missing | no ICMP rows, or ICMP written as protocol 0 | v2 |
+| V2 | icmp_missing | no ICMP rows, with ICMP and other traffic written as protocol 0 | v2 |
 | V3 | udp_present | no UDP rows at all | v3-ntl |
 | V4 | unsupported_traffic | traffic the extractor did not decode: tunnels, fragments and other protocols as protocol 0 | v1 |
 | V5 | single_packet_flows_missing | no one-packet flows, because the extractor writes only flows of two or more packets | v1 |
@@ -103,6 +103,7 @@ gives the v1 to v3 identifiers.
 | E10 | infinite_rates | rates divided by a zero duration (Infinity, NaN) | v1 |
 | E11 | iat_timestamp | inter-arrival statistics that are the packet's capture time (NTLFlowLyzer) | v3-ntl |
 | E12 | time_in_features | other columns holding the row's own capture time | v3-ntl |
+| E13 | impossible_header_length | header lengths no packet can have (negative, over 150 bytes a packet), as jnetpcap returns when header objects race | v4.2 |
 | H1 | post_processing | exact duplicate rows, 5-tuples that never repeat (deduplicated or merged), a source-file column | v1 |
 | H2 | csv_format | line endings, field counts and joined files, from the raw bytes | v2 |
 | H3 | spreadsheet_row_cap | files of exactly 1,048,575 rows, cut by a spreadsheet | v2 |
@@ -130,8 +131,8 @@ address is printed. That tests whether the extractor's artifacts mark one party'
 ## Versions and registrations
 
 The checks were frozen as tagged releases before each held-out dataset was opened, and the
-predictions for each were registered on OSF first. `PROTOCOL.md` has the rules and what each
-release changed.
+predictions for each were registered on OSF first. `PROTOCOL.md` has the rules and the
+changes and predictions up to v2; the later registrations below list their own.
 
 | Tag | Registration | Evaluated on |
 |---|---|---|
@@ -141,17 +142,54 @@ release changed.
 | `v3-ntl` | [osf.io/r94pw](https://osf.io/r94pw) | BCCC-CIC-IDS2017 (NTLFlowLyzer) |
 | `v4.0` | [osf.io/tbrxe](https://osf.io/tbrxe) | CIC-IDS2017 captures re-extracted, BCCC-CSE-CIC-IDS2018, HIKARI-2021 |
 
-The paper reports tag `v4.0`. `master` is the current version: tag `v4.1` added the fixes
-found by osf.io/tbrxe, which were not registered. Its verdict changes against v4.0 are listed
-in flowlint-repro (`reports/v4.1/verdict-diff-vs-v4.0.txt`).
+### Since the paper
+
+The paper reports tag `v4.0`. The two versions after it were not registered. Tag `v4.1` added
+the fixes found by osf.io/tbrxe, and its verdict changes against v4.0 are listed in
+flowlint-repro (`reports/v4.1/verdict-diff-vs-v4.0.txt`). Tag `v4.2`, the current `master`,
+adds fixes from code reviews, one check and three explore scripts. What v4.2 changes, and
+whether it moves a number in the paper:
+
+- Checks give n/a instead of clean, or an error, when the columns they need are missing or
+  empty, and they leave out NaN and out-of-range values. Run over the paper's datasets, v4.2
+  changes no verdict in the paper's tables. Apart from the new E13, only G2 changes verdict
+  (next item). Elsewhere, counts move by a few rows where row-hash tie-breaks reorder exact
+  ties (D2, E7, G2). Liu et al.'s CSE-CIC-IDS2018 (63 million rows) was compared with the
+  two-thread wrapper (see above): every line is the same except E13, which fires on 23,693
+  rows with a negative header length.
+- G2 breaks ties by a row hash. In v4.1 two runs could differ by a few hundred rows
+  (425,260 and 425,112 on CIC-IDS2017 as released). G2 now gives n/a when start times are
+  whole minutes, since gaps between rows cannot be measured there. On CIC-IDS2017 as released
+  and on InSDN it goes from fire to n/a. The paper reports no G2 result for either.
+- E13 impossible_header_length is new: header lengths no packet can have. It fires on 13.1
+  million rows of CIC-DDoS2019. In 2.9 million of them the forward header length holds the
+  flow's destination address, which is the victim and so gives away the label. It was found
+  after the paper and is exploratory. The predictions were committed before the run over the
+  paper's datasets (`explore/hdr_bound.py`, results in `explore/hdr_bound.md`).
+- `explore/fmn_vs_zfm.py` matches the two Zeek runs on uid, or else on the 5-tuple, start time
+  and history, leaving out rows that share a key. The registered H4b comparison matched on
+  5-tuple and start time alone, which paired a few connections crosswise on Thursday and
+  Friday of CIC-IDS2017. The paper's "all but 102 of the 2,110,405 connections" becomes 92 of
+  2,110,387, all of them ICMP (flowlint-repro, `reports/tbrxe/A4/h4b2-reg.out`, next to the
+  registered output).
+- `bmatch.py` breaks score ties by label, and `l2flags.py` compares the hour-edge rows with
+  all rows in scope. Recomputed with v4.2, the paper's split-flag scores on CIC-IDS2017 come
+  out identical, from the released flags and from flags recomputed by v4.2. The hour-edge
+  shares of flagged rows are unchanged. The share of all rows they are compared with moves by
+  at most 0.2 points (5.8% to 6.0% on CIC-IDS2017).
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
 
 ## Citing
 
-The paper describing flowlint and its evaluation is under review, and a link to its arXiv
-version will be added here. The version it reports, v4.0, is archived on Zenodo as
+If you use flowlint, please cite the paper:
+
+> Pekka Pietikäinen. flowlint: Auditing network intrusion detection datasets from the feature
+> table alone. arXiv:2612.12931, 2026. <https://arxiv.org/abs/2612.12931>
+
+`CITATION.cff` has the same in machine-readable form; GitHub's "Cite this repository" uses it.
+The paper is under review. The version it reports, v4.0, is archived on Zenodo as
 [10.5281/zenodo.24966106](https://doi.org/10.5281/zenodo.24966106), and the reports and scripts
 behind the paper as [10.5281/zenodo.24966251](https://doi.org/10.5281/zenodo.24966251).
 

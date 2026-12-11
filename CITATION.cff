@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use flowlint, please cite the paper below."
+type: software
+title: "flowlint"
+abstract: >-
+  flowlint reads a network flow dataset as released, the CSV or Parquet feature
+  table, and reports which extractor family produced it, which capture and
+  extractor faults affected how many rows, and what was done to the file
+  afterwards.
+authors:
+  - family-names: Pietikäinen
+    given-names: Pekka
+    affiliation: University of Oulu
+    orcid: "https://orcid.org/0000-0002-0878-3973"
+version: "4.2"
+license: Apache-2.0
+repository-code: https://github.com/ouspg/flowlint
+keywords:
+  - network intrusion detection
+  - flow datasets
+  - CICFlowMeter
+  - data quality
+preferred-citation:
+  type: article
+  title: "flowlint: Auditing network intrusion detection datasets from the feature table alone"
+  authors:
+    - family-names: Pietikäinen
+      given-names: Pekka
+      orcid: "https://orcid.org/0000-0002-0878-3973"
+  year: 2026
+  journal: arXiv
+  identifiers:
+    - type: other
+      value: "arXiv:2612.12931"
+    - type: doi
+      value: "10.48550/arXiv.2612.12931"
+  url: "https://arxiv.org/abs/2612.12931"

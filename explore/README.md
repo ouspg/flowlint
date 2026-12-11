@@ -30,3 +30,12 @@ reports how often the matching key fits more than one row.
 field on one capture. Its mapping was the draft of the one frozen in osf.io/tbrxe.
 `zfm_ntlsim.py` rewrites zeek-flowmeter output the way NTLFlowLyzer would have written the
 same traffic, so that flags that depend on rows can be tested without running NTLFlowLyzer.
+
+**After v4.1, exploratory and not registered.** `hdr_bound.py` looks for header lengths no
+packet can have. Its predictions were committed before the run, and `hdr_bound.md` has the
+results and where the values come from (a jnetpcap race; in CIC-DDoS2019, the victim's address
+read as a header length). It became E13 impossible_header_length in v4.2. `row_rules.py`
+checks arithmetic every flow row must satisfy: min <= mean <= max, sizes never negative or
+wrapped around, the smallest TCP packet, forward plus backward packets equal to the total.
+`self_rows.py` looks for extractors that put both sides of a host's traffic with itself on one
+side. Its test capture is `captures/canaries/selfzero` in flowlint-repro.

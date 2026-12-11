@@ -24,10 +24,14 @@ import flowlint  # noqa: E402
 con = duckdb.connect()
 con.execute("set TimeZone = 'UTC'; set memory_limit = '8GB'; set enable_progress_bar = false")
 con.execute("set disabled_optimizers = 'statistics_propagation'")
-if a.encoding:
-    con.execute("install encodings; load encodings")
+if a.encoding:  # v4.2: as l2flags.py: load before installing; no encoding for Parquet or JSON
+    try:
+        con.execute("load encodings")
+    except duckdb.Error:
+        con.execute("install encodings; load encodings")
     orig = flowlint.reader
-    flowlint.reader = lambda p: orig(p)[:-1] + f", encoding = '{a.encoding}')"
+    flowlint.reader = lambda p: (orig(p) if str(p).endswith((".parquet", ".log", ".log.gz"))
+                                 else orig(p)[:-1] + f", encoding = '{a.encoding}')")
 cols, _ = flowlint.build_view(con, [a.source])
 lc = next(c for c in cols if c.strip().lower() == "label")
 fsql = con.execute("select sql from duckdb_views() where view_name = 'f'").fetchone()[0]
@@ -46,11 +50,12 @@ con.execute("""create table w as
 with b as (
   select label, ts, duration_us, syn, fin, coalesce(fwd_pkts, 0) + coalesce(bwd_pkts, 0) pkts,
          least(src_ip || '#' || src_port, dst_ip || '#' || dst_port)
-           || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k
+           || '|' || greatest(src_ip || '#' || src_port, dst_ip || '#' || dst_port) k,
+         hash(t) h  -- v4.2: '|' between the endpoints as l2flags; h breaks ties, so that reruns agree
   from t where proto = 6 and src_ip is not null)
-select *, row_number() over (partition by k order by ts, pkts desc, duration_us desc) rn,
-       lag(fin) over (partition by k order by ts, pkts desc, duration_us desc) pfin,
-       lag(ts + duration_us / 1e6) over (partition by k order by ts, pkts desc, duration_us desc) pend
+select *, row_number() over (partition by k order by ts, pkts desc, duration_us desc, h) rn,
+       lag(fin) over (partition by k order by ts, pkts desc, duration_us desc, h) pfin,
+       lag(ts + duration_us / 1e6) over (partition by k order by ts, pkts desc, duration_us desc, h) pend
 from b""")
 broken = con.execute("select count(syn) = 0 or avg((syn = 0)::int) > 0.5 from w").fetchone()[0]
 nosyn = "true" if broken else "syn = 0"
