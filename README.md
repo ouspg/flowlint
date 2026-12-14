@@ -152,8 +152,11 @@ whether it moves a number in the paper:
 
 - Checks give n/a instead of clean, or an error, when the columns they need are missing or
   empty, and they leave out NaN and out-of-range values. Run over the paper's datasets, v4.2
-  changes no verdict in the paper's tables. Apart from the new E13, only G2 changes verdict
-  (next item). Elsewhere, counts move by a few rows where row-hash tie-breaks reorder exact
+  changes no verdict in the paper's tables. Apart from the new E13, G2 changes verdict on two
+  datasets (next item), and C4 goes from n/a to clean on six of the synthetic canaries in the
+  supplement's verdict figure: they have the columns C4 needs but no rows it could count.
+  Twelve more canaries of that figure could not be rerun (flowlint-repro, `reports/v4.2/`).
+  Elsewhere, counts move by a few rows where row-hash tie-breaks reorder exact
   ties (D2, E7, G2). Liu et al.'s CSE-CIC-IDS2018 (63 million rows) was compared with the
   two-thread wrapper (see above): every line is the same except E13, which fires on 23,693
   rows with a negative header length.
