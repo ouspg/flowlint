@@ -57,4 +57,37 @@ in the v4.2 runs. CIC-IDS2017 as released and Engelen et al.'s are development d
 
 ## Results
 
-To be filled in after the run.
+Run 2026-12-17 on the desktop (l2flags and label_keys.py from 8880b52 on the v4.2 tag's view).
+Mixed key-days and the classes S / A / R / B, TCP; UDP had no mixed key-day in any input below.
+
+| Input | Mixed TCP key-days | S | A | R | B | Prediction | |
+|---|---|---|---|---|---|---|---|
+| CIC-DDoS2019 | pending (rerun: l2flags ran out of 16 GB) | | | | | more UDP than TCP; A largest; S, R > 0 | |
+| CSE-CIC-IDS2018 (Thuesday-20-02) | 91 of 2,972,511 | 52 | 0 | 39 | 0 | S > 0 and R > 0 | hit |
+| Liu et al., CIC-IDS2017 | 11,866 of 810,650 | 3 | 11,407 | 431 | 25 | S < 100; benign rows in R < 1,000 (441); A in the thousands | hit |
+| Liu et al., CSE-CIC-IDS2018 | pending (rerun) | | | | | S, R < 1% | |
+| BCCC-CIC-IDS2017 | 11,467 of 686,421 | 4 | 11,463 | 0 | 0 | S > 10% | miss |
+| InSDN | 50 of 95,356 (0.05%) | 0 | 50 | 0 | 0 | under 1% | hit |
+| CIPMAIDS2023-1 | 4,954 of 170,557 (2.90%) | 14 | 4,940 | 0 | 0 | under 1% | miss |
+| CIPMAIDS2023-2 | 4,954 of 170,335 (2.91%) | 14 | 4,940 | 0 | 0 | under 1% | miss |
+| CRCDDoS2022 | 0 of 1,504,339 | | | | | under 1% | hit |
+| LSPR23 | 0 of 3,718,295 | | | | | under 0.1% | hit |
+| LSPR24 | 0 of 4,921,533 | | | | | under 0.1% | hit |
+| TRUSTLab | 0 of 3,157,606 | | | | | none | |
+| HIKARI-2021 | n/a: no rows with addresses in the view | | | | | none | |
+| B smallest where 100+ mixed key-days | Liu CIC-IDS2017: B 25 > S 3; BCCC, CIPMAIDS: B 0 | | | | | | miss (Liu) |
+
+Notes, after the run:
+
+- BCCC (miss): NTLFlowLyzer's split-off final ACKs are there (the paper's web-attack rows), but
+  BCCC labels them with their connection's attack, so the labels do not mix. S needs a labeller
+  that disagrees with the split; a split flag with matching labels is the paper's level-2 case.
+- CIPMAIDS2023-1, -2 (miss): all A, 4,852 of them GoldenEye with Hulk, one attacking port used by
+  successive attacks as in CIC-IDS2017's Wednesday. Reuse, not a fault; the 1% bound ignored A.
+- Liu et al.'s CIC-IDS2017 keeps a little R (441 benign rows, 211 key-days on DDoS) and 143
+  key-days of benign with "Infiltration - Portscan"; B (25) outnumbers S (3), so the B prediction
+  misses on an input where both are tiny.
+- TRUSTLab: every TCP and UDP row has a key of its own (3,157,606 rows, keys and key-days), as an
+  extractor without a timeout would write; nothing can mix.
+- LSPR23, LSPR24: labels 0 and 1; no key mixes, so the benign vocabulary did not matter.
+- CSE-CIC-IDS2018: only the one file with addresses, a single day; S and R are there, small.
