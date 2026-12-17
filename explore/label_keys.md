@@ -12,9 +12,10 @@ definitions. Input: the per-row dump of `l2flags.py --dump` from the v4.2 tag.
 Reproduction of Gong et al.'s Table III on the release as published (labelled CSVs, TCP and UDP
 rows, rows with a NaN or infinite rate dropped as in their input): 29,336 mixed-label TCP keys,
 795,312 keys, UDP 999,476 rows, 289,197 keys and none mixed, as in their
-`results/flow_construction_audit/cicids2017_by_transport_summary.csv`. Their TCP rows are 199
-fewer (1,826,505 vs 1,826,704) and fragmented keys 7 fewer, for a filter their repository does
-not include. Their keys span the week; most mixed ones join Wednesday's DoS and Friday's DDoS
+`results/flow_construction_audit/cicids2017_by_transport_summary.csv`. The rest matches too
+(1,826,505 TCP rows, 543,460 fragmented keys) once rows identical in every column, Flow ID and
+timestamp included, are kept once: 199 TCP rows and no UDP ones. Their input file is not in the
+repository; dropping NaN or infinite rates and exact duplicates reproduces it. Their keys span the week; most mixed ones join Wednesday's DoS and Friday's DDoS
 through one NAT address and port.
 
 `label_keys.py`, all rows, within a day:
