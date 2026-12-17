@@ -23,7 +23,7 @@ Each key-day with more than one label falls in the first class that fits:
 
 Benign: a label that is benign, normal or background. Prints aggregates only, per protocol:
 keys, key-days, mixed key-days per class with their rows, and the commonest label sets per
-class. No addresses or ports.
+class. No addresses or ports (--rows writes them to a file, for matching against packets).
 """
 import argparse
 import duckdb
@@ -34,6 +34,8 @@ ap.add_argument("--name", default=None)
 ap.add_argument("--memory-limit", default="8GB")
 ap.add_argument("--threads", type=int, default=4)
 ap.add_argument("--top", type=int, default=6)
+ap.add_argument("--rows", default=None, metavar="PARQUET",
+                help="also write every row of a mixed key-day with its class (addresses included: local use only)")
 a = ap.parse_args()
 
 con = duckdb.connect()
@@ -43,7 +45,7 @@ src = "[" + ", ".join("'" + p.replace("'", "''") + "'" for p in a.dumps) + "]"
 
 con.execute(f"""
 create temp table t as
-select proto, appendix,
+select proto, appendix, ts, label, src_ip, src_port, dst_ip, dst_port,
   coalesce(to_timestamp(ts)::date::varchar, '?') d,
   src_ip || '|' || src_port s_ep, dst_ip || '|' || dst_port d_ep,
   case when src_ip < dst_ip or (src_ip = dst_ip and src_port <= dst_port)
@@ -84,6 +86,10 @@ select kd.*, case
   else 'B' end c
 from kd left join rev using (proto, k, d) where nl > 1
 """)
+
+if a.rows:
+    con.execute(f"""copy (select t2.*, cls.c from t2 join cls using (proto, k, d))
+                    to '{a.rows}' (format parquet)""")
 
 name = a.name or ", ".join(a.dumps)
 print(f"label_keys: {name}")

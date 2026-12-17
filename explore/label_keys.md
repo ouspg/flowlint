@@ -30,6 +30,13 @@ attack window, labelled BENIGN (19,779 key-days on Friday's DDoS). A: one NAT po
 Wednesday's successive DoS attacks, not a fault. The correction removes S and R and leaves A.
 Timestamps without AM/PM make the order within a day unreliable, so no class uses it.
 
+Checked against Zeek's connections for the same captures (`label_keys_zeek.py`, `label_keys.py
+--rows`, bmatch.py's matching rule, 2026-12-17; 69% of the rows of mixed key-days match one
+connection): every matched benign row of R (27,386) runs opposite to Zeek's originator, and
+22,082 of them share their connection with attack-labelled rows; every matched attack row runs
+as Zeek's originator does. In all 8,415 A key-days each connection carries one label: separate
+connections reusing a port, not one connection split between labels.
+
 ## Predictions (committed before any other input was run)
 
 Inputs: every labelled input of the paper's verdict figure with addresses, l2flags options as
