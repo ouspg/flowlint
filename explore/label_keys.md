@@ -91,3 +91,14 @@ Notes, after the run:
   extractor without a timeout would write; nothing can mix.
 - LSPR23, LSPR24: labels 0 and 1; no key mixes, so the benign vocabulary did not matter.
 - CSE-CIC-IDS2018: only the one file with addresses, a single day; S and R are there, small.
+
+Checked against Zeek's connections (`label_keys_zeek.py`, same captures as CIC-IDS2017; Liu et
+al.'s times as given, BCCC's 4 h off, found by trying whole hours):
+
+- Liu et al., CIC-IDS2017 (95% of the rows of mixed key-days match one connection): every
+  matched benign row of R (296 of 441) runs opposite to Zeek's originator, as in the release they
+  corrected, but none shares its connection with attack-labelled rows: what is left are whole
+  attack connections written from the victim and labelled BENIGN. In all 11,407 A key-days each
+  connection carries one label.
+- BCCC (96%): no R. In all 11,463 A key-days each connection carries one label; 1,479 attack rows
+  run opposite to Zeek's originator but keep their attack label.
