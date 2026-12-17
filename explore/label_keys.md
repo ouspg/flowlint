@@ -58,14 +58,17 @@ in the v4.2 runs. CIC-IDS2017 as released and Engelen et al.'s are development d
 ## Results
 
 Run 2026-12-17 on the desktop (l2flags and label_keys.py from 8880b52 on the v4.2 tag's view).
-Mixed key-days and the classes S / A / R / B, TCP; UDP had no mixed key-day in any input below.
+Mixed key-days and the classes S / A / R / B, TCP. UDP had no mixed key-day in any input below
+except CIC-DDoS2019 (2,607,555 of 40,211,529 UDP key-days, 6.48%, all A).
+CIC-DDoS2019 and Liu et al.'s CSE-CIC-IDS2018 ran l2flags one file at a time (it ran out of
+40 GB on the whole input), so a split-off row whose previous row is in another file is not flagged.
 
 | Input | Mixed TCP key-days | S | A | R | B | Prediction | |
 |---|---|---|---|---|---|---|---|
-| CIC-DDoS2019 | pending (rerun: l2flags ran out of 16 GB) | | | | | more UDP than TCP; A largest; S, R > 0 | |
+| CIC-DDoS2019 | 66,856 of 5,899,393 (1.13%) | 1 | 66,855 | 0 | 0 | more UDP than TCP; A largest; S, R > 0 | miss (R 0) |
 | CSE-CIC-IDS2018 (Thuesday-20-02) | 91 of 2,972,511 | 52 | 0 | 39 | 0 | S > 0 and R > 0 | hit |
 | Liu et al., CIC-IDS2017 | 11,866 of 810,650 | 3 | 11,407 | 431 | 25 | S < 100; benign rows in R < 1,000 (441); A in the thousands | hit |
-| Liu et al., CSE-CIC-IDS2018 | pending (rerun) | | | | | S, R < 1% | |
+| Liu et al., CSE-CIC-IDS2018 | 75 of 30,649,504 | 1 | 4 | 0 | 70 | S, R < 1% | miss (S 1.3%) |
 | BCCC-CIC-IDS2017 | 11,467 of 686,421 | 4 | 11,463 | 0 | 0 | S > 10% | miss |
 | InSDN | 50 of 95,356 (0.05%) | 0 | 50 | 0 | 0 | under 1% | hit |
 | CIPMAIDS2023-1 | 4,954 of 170,557 (2.90%) | 14 | 4,940 | 0 | 0 | under 1% | miss |
@@ -75,7 +78,7 @@ Mixed key-days and the classes S / A / R / B, TCP; UDP had no mixed key-day in a
 | LSPR24 | 0 of 4,921,533 | | | | | under 0.1% | hit |
 | TRUSTLab | 0 of 3,157,606 | | | | | none | |
 | HIKARI-2021 | n/a: no rows with addresses in the view | | | | | none | |
-| B smallest where 100+ mixed key-days | Liu CIC-IDS2017: B 25 > S 3; BCCC, CIPMAIDS: B 0 | | | | | | miss (Liu) |
+| B smallest where 100+ mixed key-days | Liu CIC-IDS2017: B 25 > S 3; BCCC, CIPMAIDS, CIC-DDoS2019: B 0 | | | | | | miss (Liu) |
 
 Notes, after the run:
 
@@ -91,6 +94,15 @@ Notes, after the run:
   extractor without a timeout would write; nothing can mix.
 - LSPR23, LSPR24: labels 0 and 1; no key mixes, so the benign vocabulary did not matter.
 - CSE-CIC-IDS2018: only the one file with addresses, a single day; S and R are there, small.
+- CIC-DDoS2019 (more UDP than TCP and A largest hit; R misses): every mixed key-day is A, on TCP
+  (syn with tftp and udp-lag) and UDP (reflection attacks in turn, such as dns with snmp). The 18
+  files follow one another in time without overlap, and no flow (key and start time) is in two
+  files: one 5-tuple reused by successive attacks, not copied rows. The S key-day is one, mssql
+  with udp. No benign row is on a mixed key-day.
+- Liu et al., CSE-CIC-IDS2018 (miss by one key-day: S is 1 of 75, 1.3%): their relabelling leaves
+  almost nothing. 70 key-days are B, benign with ftp-bruteforce (60) or ssh-bruteforce (10),
+  benign rows running the same way as the attack rows; 4 are A (web attacks on one key); none R.
+  The 75 is too few for the B-smallest prediction, which needs 100.
 
 Checked against Zeek's connections (`label_keys_zeek.py`, same captures as CIC-IDS2017; Liu et
 al.'s times as given, BCCC's 4 h off, found by trying whole hours):
