@@ -39,3 +39,9 @@ checks arithmetic every flow row must satisfy: min <= mean <= max, sizes never n
 wrapped around, the smallest TCP packet, forward plus backward packets equal to the total.
 `self_rows.py` looks for extractors that put both sides of a host's traffic with itself on one
 side. Its test capture is `captures/canaries/selfzero` in flowlint-repro.
+
+**After v4.2, exploratory and not registered.** `label_keys.py` counts connection keys whose
+rows carry different labels within a day, after Gong et al.'s FlowTrace-IDB audit, and sorts
+them into split rows, attacks only, reversed benign rows and the rest. It reads the per-row dump
+of `l2flags.py --dump`. Its development data, predictions (committed before the run) and
+results are in `label_keys.md`.
