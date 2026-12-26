@@ -26,8 +26,8 @@ where either direction has one packet, closer to E12's per-direction IAT columns
 over a 5% sample of the whole release, this is part of one Pretraining zip.
 
 Not predicted: D2 32.4% of TCP rows are retried connection attempts split off as flows; E7 16.2%
-look like connections cut at the first FIN (this build cuts there, not after the FIN exchange as
-the d99cd53 build E8 describes); G2 14.9% of TCP rows start within 0.1 s of the previous row's end
+look like connections cut at the first FIN (mostly the capture's ICMP copies, see the
+reproduction below); G2 14.9% of TCP rows start within 0.1 s of the previous row's end
 on their 5-tuple; F3 flow timeout 300 s; F1 local time without a zone; H5/H7 the files went
 through pandas. Answer to the question asked: a December 2026 release still carries the known
 NTLFlowLyzer faults (E11, E12) and the CICFlowMeter-family splitting faults (D2, E7, G2).
