@@ -3,9 +3,11 @@
 --icmp also unwraps the VXLAN packet quoted in ICMP errors, as NTLFlowLyzer's ICMP branch does
 (eth.data.data.data.data.data.data). --passthrough keeps outer packets that are not VXLAN (the
 capture host's own traffic), as NTLFlowLyzer does. Writes Ethernet frames with the original
-timestamps (a zero Ethernet header is added to passed-through IPv4 packets)."""
+timestamps (a zero Ethernet header is added to passed-through IPv4 packets). --max-depth=N drops
+frames needing more than N decapsulation steps (BCCC's release fits N = 4)."""
 import sys, collections, dpkt
 src, dst = sys.argv[1], sys.argv[2]; with_icmp = '--icmp' in sys.argv; passthrough = '--passthrough' in sys.argv
+max_depth = int(next((a.split('=')[1] for a in sys.argv if a.startswith('--max-depth=')), '0'))  # 0: no limit; BCCC's output fits 4
 st = collections.Counter()
 def vx_payload(ip):
     """VXLAN payload of an outer IP packet, or None (NTL: UDP data, or the ICMP-quoted UDP data)."""
@@ -47,5 +49,7 @@ with open(src, 'rb') as f, open(dst, 'wb') as g:
                 if p2 is not None:
                     frame, depth = p2[8:], depth + 1; continue
             break
+        if max_depth and depth > max_depth:
+            st['dropped, depth %d > %d' % (depth, max_depth)] += 1; continue
         w.writepkt(frame, ts); st['out via %s, depth %d' % (how, depth)] += 1
 for k, v in sorted(st.items()): print(k, v)

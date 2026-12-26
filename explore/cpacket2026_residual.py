@@ -13,15 +13,8 @@ print("by nearest row of ours on the same 5-tuple (same direction / reversed):")
 for r in con.execute("""select case when dt is null and dtrev is null then 'no row on the 5-tuple either way'
       when dt is null then 'only reversed direction' when dt < 1e-3 then 'same direction, < 1 ms off' when dt < 1 then 'same direction, < 1 s off'
       else 'same direction, >= 1 s off' end k, count(*) from near group by k order by 2 desc""").fetchall(): print("  ", r)
-print("the 249 with no row either way, by endpoint involving the capture host 10.10.50.208:")
-for r in con.execute("""select (src_ip='10.10.50.208' or dst_ip='10.10.50.208') sensor, count(*) from near where dt is null and dtrev is null group by 1""").fetchall(): print("  ", r)
-print("  top pairs:")
-for r in con.execute("""select src_ip, dst_ip, dst_port, count(*) n from near where dt is null and dtrev is null group by all order by n desc limit 6""").fetchall(): print("    ", r)
-print("the rest (162), sensor involved:", con.execute("select count(*) filter (where src_ip='10.10.50.208' or dst_ip='10.10.50.208'), count(*) from near where not (dt is null and dtrev is null)").fetchone())
-print("our 138 unmatched rows, by shape:")
-for r in con.execute("select packets_count, syn_flag_counts, fin_flag_counts, rst_flag_counts, count(*) n from extra group by all order by n desc limit 5").fetchall(): print("    ", r)
-print("examples of the 162 (released row, then our rows on the same 5-tuple within 2 s):")
-for m in con.execute("select src_ip,src_port,dst_ip,dst_port,timestamp,duration,packets_count,fwd_packets_count,bwd_packets_count,syn_flag_counts,fin_flag_counts,rst_flag_counts, t from near where dt is not null and dt < 1 order by dt limit 3").fetchall():
+print("unmatched released rows, with the nearest row of ours on either direction of the 5-tuple:")
+for m in con.execute("select src_ip,src_port,dst_ip,dst_port,timestamp,duration,packets_count,fwd_packets_count,bwd_packets_count,syn_flag_counts,fin_flag_counts,rst_flag_counts,t from near order by t").fetchall():
     print("  rel ", m[:12])
-    for o in con.execute("select timestamp,duration,packets_count,fwd_packets_count,bwd_packets_count,syn_flag_counts,fin_flag_counts,rst_flag_counts from ours where (src_ip,src_port,dst_ip,dst_port)=(?,?,?,?) and abs(epoch(t)-epoch(?::timestamp))<2 order by t", [m[0],m[1],m[2],m[3],m[12]]).fetchall(): print("  ours", o)
-    for o in con.execute("select timestamp,duration,packets_count,fwd_packets_count,bwd_packets_count,syn_flag_counts,fin_flag_counts,rst_flag_counts from rel where (src_ip,src_port,dst_ip,dst_port)=(?,?,?,?) and abs(epoch(t)-epoch(?::timestamp))<2 order by t", [m[0],m[1],m[2],m[3],m[12]]).fetchall(): print("  rel*", o)
+    for o in con.execute("""select src_ip,src_port,timestamp,duration,packets_count,fwd_packets_count,bwd_packets_count,syn_flag_counts,fin_flag_counts,rst_flag_counts from ours
+        where ((src_ip,src_port,dst_ip,dst_port)=(?,?,?,?) or (src_ip,src_port,dst_ip,dst_port)=(?,?,?,?)) and abs(epoch(t)-epoch(?::timestamp))<2 order by t""", [m[0],m[1],m[2],m[3],m[2],m[3],m[0],m[1],m[12]]).fetchall(): print("  ours", o)

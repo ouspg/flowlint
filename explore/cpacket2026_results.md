@@ -66,26 +66,52 @@ to SLL2 input without the "10.0." filter; `--icmp` also follows its ICMP branch
 error as if it were traffic. Public d99cd53 on the output, `max_flow_duration` 300 (F3 of the
 release), `activity_timeout` 300:
 
-| | Released CSV | A: no ICMP, 3600 s | A: no ICMP, 300 s | B: ICMP branch, 300 s | C: B + non-VXLAN kept |
-|---|---|---|---|---|---|
-| rows | 83,202 | 60,436 | 60,666 | 82,929 | 83,168 |
-| F3 longest / 99.99th pct | 300.0 / 294.0 s | 524.9 / 516.7 s | 300.0 / 294.0 s | 300.0 / 294.0 s | 300.0 / 294.0 s |
-| D1 timeout splits | 2 | | 2 | 2 | 2 |
-| D2 SYN retries split off | 30,158 | 16,102 | 16,103 | 30,123 | 30,123 |
-| E7 cut at first FIN | 10,540 | 2,350 | 2,350 | 10,535 | 10,562 |
-| E8 final ACK split off | 285 | 277 | 277 | 230 | 285 |
-| E11 one-packet flows | 19,692 | 22,093 | 22,094 | 19,611 | 19,687 |
-| G2 within 0.1 s | 9,318 | 1,405 | 1,407 | 9,359 | 9,429 |
+| | Released CSV | A: no ICMP, 3600 s | A: no ICMP, 300 s | B: ICMP branch, 300 s | C: B + non-VXLAN kept | E: C, idle 60 s, depth <= 4 |
+|---|---|---|---|---|---|---|
+| rows | 83,202 | 60,436 | 60,666 | 82,929 | 83,168 | 83,197 |
+| F3 longest / 99.99th pct | 300.0 / 294.0 s | 524.9 / 516.7 s | 300.0 / 294.0 s | 300.0 / 294.0 s | 300.0 / 294.0 s | 300.0 / 294.0 s |
+| D1 timeout splits | 2 | | 2 | 2 | 2 | 2 |
+| D2 SYN retries split off | 30,158 | 16,102 | 16,103 | 30,123 | 30,123 | 30,162 |
+| E7 cut at first FIN | 10,540 | 2,350 | 2,350 | 10,535 | 10,562 | 10,531 |
+| E8 final ACK split off | 285 | 277 | 277 | 230 | 285 | 285 |
+| E11 one-packet flows | 19,692 | 22,093 | 22,094 | 19,611 | 19,687 | 19,687 |
+| G2 within 0.1 s | 9,318 | 1,405 | 1,407 | 9,359 | 9,429 | 9,311 |
 
 With B, 82,791 of the 83,202 released rows (99.5%) have a row at the same 5-tuple and start time
 (`cpacket2026_missing_rows.py`). Of the 411 without one (`cpacket2026_residual.py`), 249 have no row
 on their 5-tuple in either direction, and all 249 have the capture host 10.10.50.208 as an
 endpoint: B dropped the 1,692 outer packets that are not VXLAN, which NTLFlowLyzer processes as
 ordinary traffic. C keeps them (`--passthrough`) and brings all 249 back: 83,030 of 83,202 released
-rows (99.8%) match, 77,718 of them with the same packet count. The 172 left are lone-RST bursts
-whose copies, microseconds apart, are grouped or given directions differently (162), and 10 rows
-of the capture host's longer sessions split at other points. No released row is left without a row
-of C on its 5-tuple.
+rows (99.8%) match, 77,718 of them with the same packet count. No released row is left without a
+row of C on its 5-tuple.
+
+Two more settings follow from the release itself. No gap inside a released flow exceeds 60.000 s
+(192 gaps between 59 and 61 s, none above): the idle timeout (`activity_timeout`) was 60 s, not
+the shipped 300 s. A connection idle for 66 s is two rows in the release and one in C
+(`cpacket2026_one_conn.py`); with 60 s (D), 11 released rows are left unmatched. And C has
+27,865 more packets than the release, always in rows the release also has and almost all forward
+(`cpacket2026_count_diff.py`), while the pcap holds 27,870 TCP frames that need five or more
+decapsulation steps (`cpacket2026_depth_hist.py`). In a SYN flow of one packet and eight loop
+copies, the release keeps the copies up to four steps and drops the one at five
+(`cpacket2026_frame_depth.py`). BCCC's decapsulation stopped at four levels, by a limit or a
+parse failure.
+
+E applies both (`--max-depth=4`, `activity_timeout` 60): **83,197 of the 83,202 released rows have
+a row of E at the same 5-tuple and start time, all with the same packet count, and every row of E
+has a released counterpart.** The 5 left are lone RSTs from ICMP errors in the mirrored traffic,
+not loop copies. A scanner or its router answers an internal host's RST with destination
+unreachable (code 10 from 129.153.116.233 and 158.101.164.73, code 1 from 88.218.193.254), quoting
+that RST. The release reads the RST quoted in such an error as a TCP packet, directly mirrored or
+in the loop's copies, while the inferred decapsulator follows ICMP only where it quotes VXLAN
+(`cpacket2026_tuple_frames.py`). On 129.153.116.233:57394 the quoted RST closes the open flow, its
+two loop copies become rows, and the real RST 30 ms later becomes a third. The other two are one
+row each. The pcap holds 4 such code-10 errors. Not rerun: the rule is that any ICMP-quoted
+packet is read as traffic, and E with that rule added should match all 83,202.
+
+Settings recovered from the release, none of them in its documentation: VXLAN decapsulated from
+SLL2 with the capture host as `vxlan_ip`; ICMP errors unwrapped and their quoted packets read as
+traffic, to four levels; the capture host's own packets kept; `max_flow_duration` 300 s;
+`activity_timeout` 60 s.
 
 The capture host's own traffic in `pcap100.csv`, all labelled Benign:
 
