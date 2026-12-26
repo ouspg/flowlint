@@ -28,6 +28,11 @@ Zeek logs written as JSON (`*.log`, `*.log.gz`), and matches columns by name acr
 CICFlowMeter, NTLFlowLyzer and Zeek naming schemes. For zeek-flowmeter or Flow::Meter output, first join `flowmeter.log` to
 `conn.log` with `zfm_join.py CONN_LOG FLOWMETER_LOG OUT.parquet`.
 
+To compare two extractions of the same traffic row by row (a release against a rerun of its
+extractor on the pcaps, or against Zeek's `conn.log`):
+
+    python3 flowdiff.py released.csv rerun.csv [--offset auto] [--dump rows.parquet]
+
 DuckDB's memory limit is 4 GB, and it spills to disk beyond that. For tens of millions of rows,
 set `FLOWLINT_MEMORY=24GB` (or more). One step scans every numeric column at once, so on the
 largest inputs memory grows with DuckDB's thread count. flowlint has no option for that yet.
@@ -78,6 +83,7 @@ gives the v1 to v3 identifiers.
 | F3 | inferred_flow_timeout | the flow timeout, from the longest durations | v1 |
 | F4 | timestamp_resolution | the Timestamp column's resolution (whole minutes rule out the boundary checks) | v1 |
 | F5 | flow_id_order | whether the Flow ID keeps a fixed endpoint order instead of the flow's direction | v1 |
+| F6 | inferred_idle_timeout | the idle timeout, bounded by the longest gap inside a row and the shortest silence after which a connection was split | unreleased |
 | C1 | offload_frames | packets longer than an Ethernet frame, segments merged by the capturing host | v1 |
 | C2 | disordered_input | negative durations from packets out of time order | v1 |
 | C3 | timestamps_out_of_range | flows dated far from the rest, from corrupt capture timestamps | v2 |
@@ -197,6 +203,24 @@ After v4.2 (unreleased):
   [ahlashkari/CICFlowMeter#178](https://github.com/ahlashkari/CICFlowMeter/issues/178)
   (2026-12-17). Exploratory and unregistered. Four column aliases are added for it, so the
   "mapped" line counts four more columns.
+- F6 inferred_idle_timeout is new, info only. An extractor that ends a flow after T seconds
+  of silence leaves no row with a packet gap above T, and splits a connection that falls
+  silent for longer and resumes. So the largest IAT max of any row bounds T from below, and
+  the smallest gap at which an unclosed connection was split, not at the flow timeout,
+  bounds it from above. Splits after a shorter silence than a gap kept inside another row
+  mean the rows were not all made with one setting. BCCC-cPacket-IDS-2026 gives
+  [59.988, 60.117] s on a Pretraining file and at least 60.288 s on a Training file, two
+  settings in one release (`explore/cpacket2026_results.md`). F6 reads NTLFlowLyzer's
+  `packet_IAT_max` through an alias of its own, so the registered checks see the columns
+  they saw.
+- `flowdiff.py A B` compares two flow files of the same traffic row by row: a released
+  dataset against a re-extraction from its pcaps, or an extractor against Zeek. It reads
+  anything flowlint reads, finds the clock offset between the two (a CSV written in local
+  time), pairs rows on their endpoints and start time, and puts every row in a class:
+  matched with the same packets, matched with more packets on one side (by direction),
+  inside a row of the other file (a piece of a flow the other kept whole), or without a
+  counterpart. On BCCC-cPacket-IDS-2026 it explains every released row of three files
+  against reruns of NTLFlowLyzer and against Zeek.
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
