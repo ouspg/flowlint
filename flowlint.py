@@ -215,9 +215,13 @@ def post_tools(con, sources, cols, mapped):
 
 
 # Flow::Meter (native Zeek plugin) joined to conn.log: its fm.* columns as
-# zeek-flowmeter's, so the zeek-flowmeter mapping and checks apply. Times stay in
-# seconds in the plugin and are microseconds in zeek-flowmeter (IAT, active, idle);
-# rates are 0 when the duration is 0 and use |duration| otherwise, as zeek-flowmeter's.
+# zeek-flowmeter's, so the zeek-flowmeter mapping and checks apply. IAT, active and idle
+# times are microseconds in zeek-flowmeter; Flow::Meter writes them in seconds by default
+# and in microseconds with FlowMeter::profile=zeek-flowmeter, so {us} is the factor that
+# flowmeter_time_scale() reads from the data (after v4.2: was always 1e6, which put the
+# profile's times 1e6 too high). Rates are 0 when the duration is 0 and use |duration|
+# otherwise, as zeek-flowmeter's. The flow's smallest payload is over the directions that
+# have packets (after v4.2: least() of both took an empty direction's 0).
 FLOWMETER_AS_ZFM = {
     "fwd_pkts_tot": '"fm.orig_pkts"',
     "bwd_pkts_tot": '"fm.resp_pkts"',
@@ -231,17 +235,27 @@ FLOWMETER_AS_ZFM = {
     "fwd_init_window_size": '"fm.orig_init_win"',
     "bwd_init_window_size": '"fm.resp_init_win"',
     "flow_pkts_payload.max": 'greatest("fm.orig_pay_max", "fm.resp_pay_max")',
-    "flow_pkts_payload.min": 'least("fm.orig_pay_min", "fm.resp_pay_min")',
+    "flow_pkts_payload.min": ('case when coalesce("fm.orig_pkts", 0) > 0 and coalesce("fm.resp_pkts", 0) > 0 '
+                              'then least("fm.orig_pay_min", "fm.resp_pay_min") '
+                              'when coalesce("fm.orig_pkts", 0) > 0 then "fm.orig_pay_min" else "fm.resp_pay_min" end'),
     "fwd_header_size_tot": '"fm.orig_header"',
     "bwd_header_size_tot": '"fm.resp_header"',  # v4.2: E13 reads both directions
-    "flow_iat.avg": '"fm.iat_mean" * 1e6',
-    "flow_iat.max": '"fm.iat_max" * 1e6',
-    "flow_iat.min": '"fm.iat_min" * 1e6',
-    "idle.min": '"fm.idle_min" * 1e6',
-    "active.max": '"fm.active_max" * 1e6',
+    "flow_iat.avg": '"fm.iat_mean" * {us}',
+    "flow_iat.max": '"fm.iat_max" * {us}',
+    "flow_iat.min": '"fm.iat_min" * {us}',
+    "idle.min": '"fm.idle_min" * {us}',
+    "active.max": '"fm.active_max" * {us}',
     "flow_pkts_per_sec": 'case when coalesce("fm.duration", 0) <> 0 then ("fm.orig_pkts" + "fm.resp_pkts") / abs("fm.duration") else 0 end',
     "payload_bytes_per_second": 'case when coalesce("fm.duration", 0) <> 0 then ("fm.orig_payload" + "fm.resp_payload") / abs("fm.duration") else 0 end',
 }
+
+
+def flowmeter_time_scale(con):
+    """1e6 when Flow::Meter wrote IAT in seconds (default profile), 1 in microseconds (the
+    zeek-flowmeter profile): on two-packet flows the one gap is the duration, in seconds."""
+    r = con.execute("""select median("fm.iat_max" / "fm.duration") from raw_fm
+        where "fm.orig_pkts" + "fm.resp_pkts" = 2 and "fm.duration" > 0.001 and "fm.iat_max" > 0""").fetchone()[0]
+    return "1e0" if r is not None and 1e5 < r < 1e7 else "1e6"
 
 
 def flowmeter(cols):
@@ -258,13 +272,14 @@ def build_view(con, sources):
                 " union all by name ".join(f"select * from {typed_reader(s)}" for s in sources))
     if flowmeter(cols):
         have = set(cols)
-        extra = ", ".join(f'{e} as "{n}"' for n, e in FLOWMETER_AS_ZFM.items()
-                          if n not in have and all(f'"{c}"' not in e or c in have
-                                                   for c in re.findall(r'"([^"]+)"', e)))
         # v4.2: typed, so that the arithmetic in FLOWMETER_AS_ZFM also works on a CSV (all text
         # through reader()); and no trailing comma when every derived column is already there.
         con.execute("create or replace view raw_fm as " +
                     " union all by name ".join(f"select * from {typed_reader(s)}" for s in sources))
+        us = flowmeter_time_scale(con) if {"fm.iat_max", "fm.duration"} <= have else "1e6"
+        extra = ", ".join(f'{e.replace("{us}", us)} as "{n}"' for n, e in FLOWMETER_AS_ZFM.items()
+                          if n not in have and all(f'"{c}"' not in e or c in have
+                                                   for c in re.findall(r'"([^"]+)"', e)))
         con.execute("create or replace view raw as select *" + (f", {extra}" if extra else "") + " from raw_fm")
         con.execute("create or replace view rawt as select * from raw")
         cols = [r[0] for r in con.execute("describe raw").fetchall()]

@@ -198,6 +198,16 @@ After v4.2 (unreleased):
   (2026-12-17). Exploratory and unregistered. Four column aliases are added for it, so the
   "mapped" line counts four more columns.
 
+- Flow::Meter mapping fixed: with `FlowMeter::profile=zeek-flowmeter`, Flow::Meter writes IAT,
+  active and idle times in microseconds, and the mapping multiplied them by 1e6 again, as for
+  the default profile's seconds. The factor is now read from the data (two-packet flows, whose
+  one gap is their duration). The flow's smallest payload no longer takes the 0 of a direction
+  without packets. Found with `flowdiff.py --features` on Flow::Meter's MAWI differential run.
+  No verdict changes on Flow::Meter's MAWI run, either profile. F2's packet-length note does:
+  "minimum 0 on 100% of TCP rows" becomes 98% (IPv4) and 95% (IPv6), with the same
+  conclusion (payload bytes); the released default-profile reports would read the same way.
+  On profile output E11 goes from 1 affected row to 0 (clean either way).
+
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
 
