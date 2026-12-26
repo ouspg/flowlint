@@ -104,6 +104,7 @@ gives the v1 to v3 identifiers.
 | E11 | iat_timestamp | inter-arrival statistics that are the packet's capture time (NTLFlowLyzer) | v3-ntl |
 | E12 | time_in_features | other columns holding the row's own capture time | v3-ntl |
 | E13 | impossible_header_length | header lengths no packet can have (negative, over 150 bytes a packet), as jnetpcap returns when header objects race | v4.2 |
+| E14 | flag_columns_permuted | flag counts under the wrong headers (CICFlowMeter to 2018 wrote them in HashMap order: the SYN column holds PSH) | unreleased |
 | H1 | post_processing | exact duplicate rows, 5-tuples that never repeat (deduplicated or merged), a source-file column | v1 |
 | H2 | csv_format | line endings, field counts and joined files, from the raw bytes | v2 |
 | H3 | spreadsheet_row_cap | files of exactly 1,048,575 rows, cut by a spreadsheet | v2 |
@@ -180,6 +181,22 @@ whether it moves a number in the paper:
   out identical, from the released flags and from flags recomputed by v4.2. The hour-edge
   shares of flagged rows are unchanged. The share of all rows they are compared with moves by
   at most 0.2 points (5.8% to 6.0% on CIC-IDS2017).
+
+After v4.2 (unreleased):
+
+- E14 flag_columns_permuted is new: a separate test for flag counts under the wrong headers.
+  The fault is known: Rosay et al. (ICISSP 2022) found the SYN and PSH counts, and the FIN and
+  URG counts, inverted in CIC-IDS2017, and Engelen et al.'s regeneration does not have it. E6
+  already flagged part of it, since the column headed "SYN Flag Count" holds the PSH count and
+  is zero on most TCP rows; E6 is unchanged as registered. CICFlowMeter up to 2018 (commit
+  50d668d) wrote the eight counts in Java `HashMap` order, and counted flags on the first
+  packet only, so "Fwd PSH Flags" equals the column headed "SYN Flag Count" on every row. E14
+  fires on that: on all TCP rows of CIC-IDS2017 and CSE-CIC-IDS2018 as released, clean on
+  Engelen et al.'s regeneration. The full mapping is in the check's header comment. The
+  equality was also reported, after the paper was submitted, in
+  [ahlashkari/CICFlowMeter#178](https://github.com/ahlashkari/CICFlowMeter/issues/178)
+  (2026-12-17). Exploratory and unregistered. Four column aliases are added for it, so the
+  "mapped" line counts four more columns.
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
