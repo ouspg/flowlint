@@ -7,10 +7,11 @@
 -- "CWE" URG, "ECE" CWR. That build counts flags only on a flow's first packet,
 -- which is always forward, so "Fwd PSH Flags" equals the column headed "SYN Flag
 -- Count" on every row, and "Fwd URG Flags" the column headed "CWE Flag Count".
--- CIC-IDS2017 and CSE-CIC-IDS2018 as released have it (reported in
--- ahlashkari/CICFlowMeter#178, cause and mapping from the code); Engelen et al.'s
--- regeneration does not. E6's SYN-less majority in CIC-IDS2017 as released is
--- this permutation: the column it reads holds first-packet PSH.
+-- CIC-IDS2017 and CSE-CIC-IDS2018 as released have it; Engelen et al.'s
+-- regeneration does not. Rosay et al. (ICISSP 2022, doi:10.5220/0010774000003120)
+-- reported SYN/PSH and FIN/URG as inverted; ahlashkari/CICFlowMeter#178
+-- (2026-12-17) the Fwd PSH = SYN equality. Cause and full mapping from the code.
+-- E6's SYN-less majority in CIC-IDS2017 as released is this permutation: the column it reads holds first-packet PSH.
 -- The tell needs PSH on some first packets: if Fwd PSH Flags and the SYN and PSH
 -- headers are equal on every row (all zero), nothing tells the orders apart.
 -- Exploratory check (after v4.2, unregistered).

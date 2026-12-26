@@ -190,10 +190,11 @@ After v4.2 (unreleased):
   the first packet only, so "Fwd PSH Flags" equals the column headed "SYN Flag Count" on every
   row. E14 fires on all TCP rows of CIC-IDS2017 and CSE-CIC-IDS2018 as released, and is clean on
   Engelen et al.'s regeneration of CIC-IDS2017. In both releases, E6's SYN-less majority comes
-  from this permutation; E6 is unchanged as registered. The symptom was
-  reported after the paper was submitted, in
+  from this permutation; E6 is unchanged as registered. Rosay et al. (ICISSP 2022)
+  reported the SYN and PSH counts, and the FIN and URG counts, as inverted; the symptom was
+  reported again, after the paper was submitted, in
   [ahlashkari/CICFlowMeter#178](https://github.com/ahlashkari/CICFlowMeter/issues/178)
-  (2026-12-17); the cause and the full mapping are from the CICFlowMeter code. The check is
+  (2026-12-17). The cause and the full mapping are from the CICFlowMeter code. The check is
   exploratory and unregistered. Four column aliases are added for it, so the "mapped" line
   counts four more columns.
 
