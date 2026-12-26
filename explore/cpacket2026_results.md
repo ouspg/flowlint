@@ -37,7 +37,10 @@ NTLFlowLyzer faults (E11, E12) and the CICFlowMeter-family splitting faults (D2,
 `PCAPs/Pretraining/pretraining_part001.zip` (sha256
 80cab63f91bd4f342c15838df4ba26d238dd7ea32d75d17ad18f83782151306e) holds `pcap100`, the capture
 behind `pcap100.csv`: the CSV's first timestamp, 2025-09-10 23:54:55.074565, is the pcap's first
-packet at UTC-7 (the CSV is in US Pacific local time). 394,739 packets, 525.9 s, rotated by size
+packet (1757562895.074565, 03:54:55 UTC) at UTC-4: the CSV is in US Eastern daylight time, York's
+local time, as F1 expects (local time of the extracting machine). NTLFlowLyzer writes local time
+too, so our reruns on a machine in Finland (EEST, UTC+3) are 7 h ahead of the release; an earlier
+version of this note called that UTC-7. 394,739 packets, 525.9 s, rotated by size
 (100 MB). The dataset page and data dictionary name the extractor NetFlowLyzer
 (github.com/ahlashkari/NetFlowLyzer), a bundle whose NTLFlowLyzer is the standalone d99cd53 with
 print statements changed; column names make flowlint (and Hasan) call it NTLFlowLyzer. Neither
@@ -148,6 +151,73 @@ After the release, NTLFlowLyzer (1fa4253) and NetFlowLyzer (8d87507) fixed E11's
 2026-12-23 ("Fix IAT features": a direction with one packet gets an empty list); the released CSVs
 are not regenerated.
 
+## Two more files, from Training
+
+Run E's pipeline on two Training files, chosen without looking at their rows beyond the label
+column. Members are read from the zips with HTTP range requests (`cpacket2026_zipget.py`), so a
+1 GB part need not be downloaded for one file.
+
+| | pair 2 | pair 3 |
+|---|---|---|
+| pcap | `training_part001.zip` (sha256 7946ae5a…3fc), `from-Monday-Sep-15-2025-13pm/bccc-cpacket-capture-batch-2.pcap` (sha256 845718891896…259c) | `training_part529.zip`, `…/bccc-cpacket-capture-batch-2.pcap6226` (sha256 0a1203a85309…fcd) |
+| CSV | `CSV-training_part001.zip` (sha256 a2eb8956…fdc), the same name + `.csv` (sha256 022f68137a6e…fd8) | `CSV-training_part010.zip`, the same name + `.csv` (sha256 43668797458e…bbb) |
+| captured | 2025-09-15 | 2025-09-23 04:19:04-04:19:07 UTC (3.4 s) |
+| released rows | 9,719, all Benign | 5,721: 5,711 Benign, 10 `SYN Flood - hping3` |
+| run E (depth 4, capture host kept, idle 60 s) | 9,719 matched, 1 with 2 packets fewer in ours; 1 extra row | 5,717 matched, 189 with more packets in ours (none fewer); 76 extra, 4 released unmatched |
+| exact with | `activity_timeout` 300 s | decapsulation depth 1, capture host's own packets dropped |
+| exact result | 9,719 of 9,719, same packet counts, 0 extra | 5,721 of 5,721, same packet counts, 0 extra |
+
+Pair 2 was meant to be an attack file. The picker compared the last column with "Benign" and the
+CSVs end lines with CRLF, so every row counted as an attack. All of `CSV-training_part001.zip` is
+Benign (578 CSVs, 6,318,043 rows). Pair 3 was found by sampling every 100th CSV of parts 2-30
+(`cpacket2026_zipsample.py`): attacks start in part 10, at a few rows per file.
+
+**Pair 2: a longer idle timeout.** The one row left by run E is the capture host's own HTTPS
+session to 52.95.190.20 (Amazon S3). The server sends its FIN, the capture host never closes, and
+a keepalive pair follows 60.288 s later. With 60 s that is two rows, and the release has one row
+of 66.4 s. In `pcap100` the release splits three sessions of the same kind at 60.117, 60.302 and
+60.326 s. NTLFlowLyzer captures in one thread in file order, so the two files were not extracted
+with one idle timeout: Pretraining with 60 s, this Training file with more than 60.288 s. The
+shipped 300 s reproduces it exactly. The 51 rows with the capture host as an endpoint (SSH from
+10.10.50.144, S3 and EC2 sessions, a scan of port 5182) are all labelled Benign, as in
+Pretraining.
+
+**Pair 3: one decapsulation level, and the capture host filtered.** With run E's settings ours
+has more packets, mostly forward: the copies quoted in ICMP errors. Without any ICMP-quoted packet
+the release has more (215 rows). Depth 1 matches every released row, and leaves 8 rows of ours,
+all with the capture host as an endpoint (5 S3 uploads to 52.95.145.236, one of 796 packets, SSH
+from 10.10.50.144, HTTPS). The release has no row with the capture host in this file. So a third
+setting: ICMP-quoted packets read one level deep, and the capture host's own traffic removed.
+
+**The SYN flood rows have no SYN.** The 10 `SYN Flood - hping3` rows are one packet each, RST+ACK
+from 45.125.4.16 to 10.10.20.208:80. The file has no SYN to 10.10.20.208 and no SYN-ACK from it
+(the victim sends 2 packets in the whole file). They are the attacker's kernel resetting SYN-ACKs
+it never asked for, the tail of a flood that is not in this 3.4 s file: labelled by address, not
+by what the rows hold. In the parts sampled (197 CSVs, 1,757,988 rows), 934 rows (0.05%) are
+attacks, at most a few hundred in a file.
+
+**Why four levels (pcap100).** Not the packet length: the innermost TCP header is complete at every
+level, 1 to 7 (`cpacket2026_depth_len.py`). The length explains where the loop stops: each level
+adds 78 bytes (ICMP header and quoted IP, outer UDP, VXLAN, inner Ethernet), frames end at 646
+bytes (576, the most Linux quotes in an ICMP error, plus 50 of VXLAN and 20 of SLL2), and level 7
+is the last that fits. The outer TTL shows the loop: every error the capture host sends is captured
+leaving it (TTL 64, level k) and again as mirrored back (TTL 254, level k + 1), and the counts chain
+exactly (42,823 TTL-64 frames at level 1, 42,823 TTL-254 frames at level 2, and so on). Four is
+the limit of BCCC's parser, not of the packets; NTLFlowLyzer's ICMP branch is a fixed chain of
+`.data` attributes.
+
+**Against Zeek.** `flowdiff.py` (in the repository root, below) compares pair 3's release with Zeek
+6.0.4 run on the raw pcap (Zeek decapsulates VXLAN itself). Its clock offset finds the release at
+UTC-4. 5,676 rows match, 5,457 with the same packets; 207 released rows have more (the ICMP-quoted
+copies, which Zeek does not read as traffic); 41 released rows lie inside a Zeek connection
+(NTLFlowLyzer's FIN and RST splits). Of Zeek's 1,001 connections with no released row, 652 are
+the VXLAN outer flows, 331 the ICMP errors of the loop, 6 the capture host's HTTPS sessions.
+
+**Readable from the CSVs alone (F6).** The new check `inferred_idle_timeout` bounds the idle
+timeout by the largest packet gap inside a row and the smallest gap at which an unclosed
+connection was split. `pcap100.csv`: [59.988, 60.117] s. Pair 2's CSV: at least 60.288 s. The two
+together report the inconsistency (see the README).
+
 ## Candidate checks (parked, not implemented)
 
 - C-group `capture_infrastructure`, CSV: rows on tunnel and flow-export ports, and an endpoint
@@ -162,4 +232,7 @@ are not regenerated.
 Again two extractions of the same traffic, compared: the release against public code on the
 released pcaps, with Zeek on the same pcap as the reference for what the capture holds. The checks
 said where to look (E7, G2, D2 above the extractor's own level); the comparison found the cause.
-Any dataset that ships its pcaps can be checked this way by its users.
+Any dataset that ships its pcaps can be checked this way by its users; `flowdiff.py` does the
+row-by-row part for any two extractions, and Zeek's `conn.log` is the extraction to start from.
+The user should not have to: a release that ships its extractor settings per file, its
+preprocessing code and a Zeek `conn.log` per pcap can be checked without reverse engineering.

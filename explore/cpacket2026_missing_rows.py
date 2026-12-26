@@ -3,7 +3,7 @@ rel, ours = sys.argv[1], sys.argv[2]
 con = duckdb.connect()
 cols = "src_ip, src_port, dst_ip, dst_port, timestamp, duration, packets_count, fwd_packets_count, bwd_packets_count, syn_flag_counts, fin_flag_counts, rst_flag_counts, ack_flag_counts"
 con.execute(f"create view rel as select {cols} from read_csv('{rel}', all_varchar=true)")
-# ours is UTC, the release UTC-7: shift ours to the release's clock, keep the microseconds as text
+# ours is EEST (UTC+3, NTLFlowLyzer writes local time), the release EDT (UTC-4): shift ours 7 h to the release's clock, keep the microseconds as text
 con.execute(f"""create view ours as select * replace (strftime(strptime(timestamp, '%Y-%m-%d %H:%M:%S.%f') - interval 7 hour, '%Y-%m-%d %H:%M:%S.%f') as timestamp)
   from (select {cols} from read_csv('{ours}', all_varchar=true))""")
 print("rows rel/ours:", con.execute("select (select count(*) from rel), (select count(*) from ours)").fetchone())
