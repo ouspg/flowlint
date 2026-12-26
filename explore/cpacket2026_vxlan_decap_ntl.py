@@ -1,0 +1,46 @@
+"""Inferred decapsulator for BCCC-cPacket-IDS-2026 pcaps: NTLFlowLyzer d99cd53's own VXLAN logic
+(network_flow_capturer.py), applied to SLL2 input and without the hard-coded "10.0." peer filter.
+--icmp also unwraps the VXLAN packet quoted in ICMP errors, as NTLFlowLyzer's ICMP branch does
+(eth.data.data.data.data.data.data). Writes Ethernet frames with the original timestamps."""
+import sys, collections, dpkt
+src, dst = sys.argv[1], sys.argv[2]; with_icmp = '--icmp' in sys.argv
+st = collections.Counter()
+def vx_payload(ip):
+    """VXLAN payload of an outer IP packet, or None (NTL: UDP data, or the ICMP-quoted UDP data)."""
+    l4 = ip.data
+    if isinstance(l4, dpkt.udp.UDP) and l4.dport == 4789:
+        return bytes(l4.data), 'udp'
+    if with_icmp and isinstance(l4, dpkt.icmp.ICMP):
+        try:
+            q = l4.data.data            # Unreach -> quoted IP
+            if isinstance(q, dpkt.ip.IP) and isinstance(q.data, dpkt.udp.UDP) and q.data.dport == 4789:
+                return bytes(q.data.data), 'icmp'
+        except AttributeError:
+            pass
+    return None, None
+with open(src, 'rb') as f, open(dst, 'wb') as g:
+    r = dpkt.pcap.Reader(f); w = dpkt.pcap.Writer(g, linktype=dpkt.pcap.DLT_EN10MB)
+    for ts, buf in r:
+        st['in'] += 1
+        if buf[0:2] != b'\x08\x00':
+            st['outer not IPv4'] += 1; continue
+        try:
+            ip = dpkt.ip.IP(buf[20:])
+        except Exception:
+            st['outer unparsable'] += 1; continue
+        pay, how = vx_payload(ip)
+        if pay is None:
+            st['outer %s, not decapsulated' % type(ip.data).__name__] += 1; continue
+        frame, depth = pay[8:], 1
+        while True:                      # nested VXLAN
+            try:
+                e = dpkt.ethernet.Ethernet(frame)
+            except Exception:
+                break
+            if isinstance(e.data, dpkt.ip.IP):
+                p2, _ = vx_payload(e.data)
+                if p2 is not None:
+                    frame, depth = p2[8:], depth + 1; continue
+            break
+        w.writepkt(frame, ts); st['out via %s, depth %d' % (how, depth)] += 1
+for k, v in sorted(st.items()): print(k, v)

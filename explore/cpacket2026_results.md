@@ -12,7 +12,7 @@ full report is `cpacket2026_report.txt`. No dataset rows are included (BCCC term
 | Check | Prediction | Result (97 files) | |
 |---|---|---|---|
 | lineage | NTLFlowLyzer | NTLFlowLyzer | hit |
-| E11 iat_timestamp | fire, 50-80% | fire, 29.5% (one-packet flows) | fires; share outside the range |
+| E11 iat_timestamp | fire, 50-80% | fire, 29.5% (one-packet flows) | fires; share below the range |
 | E12 time_in_features | fire | fire, 18 IAT columns, up to 45.1% of rows | hit |
 | E8 split_after_fin_exchange | fire | clean, 0.6% | miss |
 | V1 ipv6_present | fire | fire, no IPv6 | hit |
@@ -31,3 +31,89 @@ the d99cd53 build E8 describes); G2 14.9% of TCP rows start within 0.1 s of the 
 on their 5-tuple; F3 flow timeout 300 s; F1 local time without a zone; H5/H7 the files went
 through pandas. Answer to the question asked: a December 2026 release still carries the known
 NTLFlowLyzer faults (E11, E12) and the CICFlowMeter-family splitting faults (D2, E7, G2).
+
+## Reproducing from the released pcaps (one file)
+
+`PCAPs/Pretraining/pretraining_part001.zip` (sha256
+80cab63f91bd4f342c15838df4ba26d238dd7ea32d75d17ad18f83782151306e) holds `pcap100`, the capture
+behind `pcap100.csv`: the CSV's first timestamp, 2025-09-10 23:54:55.074565, is the pcap's first
+packet at UTC-7 (the CSV is in US Pacific local time). 394,739 packets, 525.9 s, rotated by size
+(100 MB). The dataset page and data dictionary name the extractor NetFlowLyzer
+(github.com/ahlashkari/NetFlowLyzer), a bundle whose NTLFlowLyzer is the standalone d99cd53 with
+print statements changed; column names make flowlint (and Hasan) call it NTLFlowLyzer. Neither
+document describes how the pcaps were turned into flows. Tools: NTLFlowLyzer d99cd53 (24 Python
+files byte-identical to the source), Zeek 6.0.4, tshark 4.6.9, dpkt 1.9.8.
+
+**The public code reads nothing from the released pcaps.** They are Linux cooked captures (SLL2,
+link type 276), every packet AWS Traffic Mirroring VXLAN (UDP 4789) to the capture host
+10.10.50.208. NTLFlowLyzer parses each packet as Ethernet and finds 0 IP packets. Its VXLAN code
+(`vxlan_ip`) decapsulates only when the peer address starts with "10.0.", and the mirror sources
+here are 10.10.x.x.
+
+**The capture contains a mirroring loop.** The capture host answers mirrored packets with ICMP
+port unreachable (nothing listens on 4789; 104,401 packets are outgoing from it). Those replies
+cross a mirrored interface, are mirrored back as VXLAN, and are answered again, up to 7 levels deep
+(`cpacket2026_vxlan_decap_ntl.py` output): 103,375 ICMP-quoted copies of real packets beside
+186,175 directly mirrored ones. Within the file there is no sign of merging: one interface (2;
+16 packets on 1), one timestamp step back of 1 us, 15 frames seen twice within 1 ms
+(`cpacket2026_merge_artifacts.py`). File rotation explains little: 112 TCP connections start
+mid-stream in the first 5 s, 494 are still open in the last 5 s, and Zeek sees only 33
+connections with a FIN and no SYN.
+
+**Inferred decapsulator.** `cpacket2026_vxlan_decap_ntl.py` applies NTLFlowLyzer's own VXLAN logic
+to SLL2 input without the "10.0." filter; `--icmp` also follows its ICMP branch
+(`eth.data.data.data.data.data.data`), which decapsulates the VXLAN packet quoted inside an ICMP
+error as if it were traffic. Public d99cd53 on the output, `max_flow_duration` 300 (F3 of the
+release), `activity_timeout` 300:
+
+| | Released CSV | A: no ICMP, 3600 s | A: no ICMP, 300 s | B: ICMP branch, 300 s |
+|---|---|---|---|---|
+| rows | 83,202 | 60,436 | 60,666 | 82,929 |
+| F3 longest / 99.99th pct | 300.0 / 294.0 s | 524.9 / 516.7 s | 300.0 / 294.0 s | 300.0 / 294.0 s |
+| D1 timeout splits | 2 | | 2 | 2 |
+| D2 SYN retries split off | 30,158 | 16,102 | 16,103 | 30,123 |
+| E7 cut at first FIN | 10,540 | 2,350 | 2,350 | 10,535 |
+| E8 final ACK split off | 285 | 277 | 277 | 230 |
+| E11 one-packet flows | 19,692 | 22,093 | 22,094 | 19,611 |
+| G2 within 0.1 s | 9,318 | 1,405 | 1,407 | 9,359 |
+
+With B, 82,791 of the 83,202 released rows (99.5%) have a row at the same 5-tuple and start time,
+77,312 (92.9%) with the same packet count (`cpacket2026_missing_rows.py`). The rest is not chased:
+the decapsulator is inferred, and how BCCC's handled truncated quotes deep in the loop is unknown.
+
+**One flow, packet by packet.** 15.156.215.7:443 -> 10.10.20.164:48278 has 6 packets in the pcap
+(ICMP nesting 0: frames 2905, 2906, 2913, 2914, 2917, 2918) and 8 copies quoted in ICMP errors
+(nesting 1-2), each a few microseconds after its original. The release has two rows, 10 packets
+(8 forward, 5 FIN) and 4 packets (1 FIN, no SYN): 14 = 6 + 8. Without the copies (A) the same
+connection is 4 + 2 = 6 packets. The second released row is an E7 row made of copies.
+
+So the released CSVs count the capture's own ICMP echo of the mirror stream as traffic. Most of
+E7, D2 and G2 in this file comes from that (A against B), and the rest of the faults (E11, E12,
+no UDP or IPv6) from the extractor. In the CSV the copies appear only as higher shares of checks
+that already fire: a FIN count above 2 is on 388 released rows and on 0 without the copies, but on
+0.99% of BCCC-CIC-IDS2017's TCP rows (NTLFlowLyzer, no mirroring) and 4.7% of Engelen et al.'s
+CIC-IDS2017, so it is no CSV check (`cpacket2026_dup_tell.py`).
+
+Also in the release: 3,026 of the 689,400 rows in the 97 files have the capture host 10.10.50.208
+as an endpoint (its own TCP traffic, labelled Benign), and 101 rows use a tunnel or flow-export
+port (4789, 6081, 2055, 4739, 9995, 6343).
+
+After the release, NTLFlowLyzer (1fa4253) and NetFlowLyzer (8d87507) fixed E11's cause on
+2026-12-23 ("Fix IAT features": a direction with one packet gets an empty list); the released CSVs
+are not regenerated.
+
+## Candidate checks (parked, not implemented)
+
+- C-group `capture_infrastructure`, CSV: rows on tunnel and flow-export ports, and an endpoint
+  holding an outsized share of rows, as info; fire only with the sensor address given
+  (`--sensor`, as `--rt-list` gives red-team addresses), on rows with the sensor as an endpoint.
+  Users rarely know the sensor address; dataset authors do, and should run it before release.
+- Zeek-side (`checks_zeek/`): ICMP type 3 from a host to the VXLAN sources it receives from, the
+  mirroring loop above. Needs a baseline on clean Zeek runs.
+
+## Method note
+
+Again two extractions of the same traffic, compared: the release against public code on the
+released pcaps, with Zeek on the same pcap as the reference for what the capture holds. The checks
+said where to look (E7, G2, D2 above the extractor's own level); the comparison found the cause.
+Any dataset that ships its pcaps can be checked this way by its users.
