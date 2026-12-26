@@ -31,7 +31,13 @@ CICFlowMeter, NTLFlowLyzer and Zeek naming schemes. For zeek-flowmeter or Flow::
 To compare two extractions of the same traffic row by row (a release against a rerun of its
 extractor on the pcaps, or against Zeek's `conn.log`):
 
-    python3 flowdiff.py released.csv rerun.csv [--offset auto] [--dump rows.parquet]
+    python3 flowdiff.py released.csv rerun.csv [--offset auto] [--features] [--dump rows.parquet]
+
+`--features` also compares values on the matched rows: flowlint's normalised columns, and
+every numeric column both files name alike (two versions of one extractor), with forward
+and backward columns swapped where the two files saw a flow's first packet differently.
+Per column it gives the share equal, the share within 1%, the median ratio where they
+differ (a constant ratio is a unit), and the row with the largest difference.
 
 DuckDB's memory limit is 4 GB, and it spills to disk beyond that. For tens of millions of rows,
 set `FLOWLINT_MEMORY=24GB` (or more). One step scans every numeric column at once, so on the
@@ -220,7 +226,8 @@ After v4.2 (unreleased):
   matched with the same packets, matched with more packets on one side (by direction),
   inside a row of the other file (a piece of a flow the other kept whole), or without a
   counterpart. On BCCC-cPacket-IDS-2026 it explains every released row of three files
-  against reruns of NTLFlowLyzer and against Zeek.
+  against reruns of NTLFlowLyzer and against Zeek. With `--features` it compares the values
+  of matched rows too, column by column.
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
