@@ -184,19 +184,19 @@ whether it moves a number in the paper:
 
 After v4.2 (unreleased):
 
-- E14 flag_columns_permuted is new: flag counts written under the wrong headers. CICFlowMeter
-  up to 2018 (commit 50d668d) wrote the eight counts in Java `HashMap` order, so only ACK is
-  under its own header and "SYN Flag Count" holds the PSH count. That build counts flags on
-  the first packet only, so "Fwd PSH Flags" equals the column headed "SYN Flag Count" on every
-  row. E14 fires on all TCP rows of CIC-IDS2017 and CSE-CIC-IDS2018 as released, and is clean on
-  Engelen et al.'s regeneration of CIC-IDS2017. In both releases, E6's SYN-less majority comes
-  from this permutation; E6 is unchanged as registered. Rosay et al. (ICISSP 2022)
-  reported the SYN and PSH counts, and the FIN and URG counts, as inverted; the symptom was
-  reported again, after the paper was submitted, in
+- E14 flag_columns_permuted is new: a separate test for flag counts under the wrong headers.
+  The fault is known: Rosay et al. (ICISSP 2022) found the SYN and PSH counts, and the FIN and
+  URG counts, inverted in CIC-IDS2017, and Engelen et al.'s regeneration does not have it. E6
+  already flagged part of it, since the column headed "SYN Flag Count" holds the PSH count and
+  is zero on most TCP rows; E6 is unchanged as registered. CICFlowMeter up to 2018 (commit
+  50d668d) wrote the eight counts in Java `HashMap` order, and counted flags on the first
+  packet only, so "Fwd PSH Flags" equals the column headed "SYN Flag Count" on every row. E14
+  fires on that: on all TCP rows of CIC-IDS2017 and CSE-CIC-IDS2018 as released, clean on
+  Engelen et al.'s regeneration. The full mapping is in the check's header comment. The
+  equality was also reported, after the paper was submitted, in
   [ahlashkari/CICFlowMeter#178](https://github.com/ahlashkari/CICFlowMeter/issues/178)
-  (2026-12-17). The cause and the full mapping are from the CICFlowMeter code. The check is
-  exploratory and unregistered. Four column aliases are added for it, so the "mapped" line
-  counts four more columns.
+  (2026-12-17). Exploratory and unregistered. Four column aliases are added for it, so the
+  "mapped" line counts four more columns.
 
 The reports, inputs and scripts behind the paper are in
 [ouspg/flowlint-repro](https://github.com/ouspg/flowlint-repro).
