@@ -66,20 +66,40 @@ to SLL2 input without the "10.0." filter; `--icmp` also follows its ICMP branch
 error as if it were traffic. Public d99cd53 on the output, `max_flow_duration` 300 (F3 of the
 release), `activity_timeout` 300:
 
-| | Released CSV | A: no ICMP, 3600 s | A: no ICMP, 300 s | B: ICMP branch, 300 s |
-|---|---|---|---|---|
-| rows | 83,202 | 60,436 | 60,666 | 82,929 |
-| F3 longest / 99.99th pct | 300.0 / 294.0 s | 524.9 / 516.7 s | 300.0 / 294.0 s | 300.0 / 294.0 s |
-| D1 timeout splits | 2 | | 2 | 2 |
-| D2 SYN retries split off | 30,158 | 16,102 | 16,103 | 30,123 |
-| E7 cut at first FIN | 10,540 | 2,350 | 2,350 | 10,535 |
-| E8 final ACK split off | 285 | 277 | 277 | 230 |
-| E11 one-packet flows | 19,692 | 22,093 | 22,094 | 19,611 |
-| G2 within 0.1 s | 9,318 | 1,405 | 1,407 | 9,359 |
+| | Released CSV | A: no ICMP, 3600 s | A: no ICMP, 300 s | B: ICMP branch, 300 s | C: B + non-VXLAN kept |
+|---|---|---|---|---|---|
+| rows | 83,202 | 60,436 | 60,666 | 82,929 | 83,168 |
+| F3 longest / 99.99th pct | 300.0 / 294.0 s | 524.9 / 516.7 s | 300.0 / 294.0 s | 300.0 / 294.0 s | 300.0 / 294.0 s |
+| D1 timeout splits | 2 | | 2 | 2 | 2 |
+| D2 SYN retries split off | 30,158 | 16,102 | 16,103 | 30,123 | 30,123 |
+| E7 cut at first FIN | 10,540 | 2,350 | 2,350 | 10,535 | 10,562 |
+| E8 final ACK split off | 285 | 277 | 277 | 230 | 285 |
+| E11 one-packet flows | 19,692 | 22,093 | 22,094 | 19,611 | 19,687 |
+| G2 within 0.1 s | 9,318 | 1,405 | 1,407 | 9,359 | 9,429 |
 
-With B, 82,791 of the 83,202 released rows (99.5%) have a row at the same 5-tuple and start time,
-77,312 (92.9%) with the same packet count (`cpacket2026_missing_rows.py`). The rest is not chased:
-the decapsulator is inferred, and how BCCC's handled truncated quotes deep in the loop is unknown.
+With B, 82,791 of the 83,202 released rows (99.5%) have a row at the same 5-tuple and start time
+(`cpacket2026_missing_rows.py`). Of the 411 without one (`cpacket2026_residual.py`), 249 have no row
+on their 5-tuple in either direction, and all 249 have the capture host 10.10.50.208 as an
+endpoint: B dropped the 1,692 outer packets that are not VXLAN, which NTLFlowLyzer processes as
+ordinary traffic. C keeps them (`--passthrough`) and brings all 249 back: 83,030 of 83,202 released
+rows (99.8%) match, 77,718 of them with the same packet count. The 172 left are lone-RST bursts
+whose copies, microseconds apart, are grouped or given directions differently (162), and 10 rows
+of the capture host's longer sessions split at other points. No released row is left without a row
+of C on its 5-tuple.
+
+The capture host's own traffic in `pcap100.csv`, all labelled Benign:
+
+| Pair | Rows | What it is |
+|---|---|---|
+| 10.10.50.144 -> 10.10.50.208:22 | 106 | SSH sessions to the capture host |
+| 10.10.50.208 -> 3.5.253.224:443 | 15 | an Amazon S3 address (by its range; uploads, presumably of the captures) |
+| 10.10.50.208 -> 169.254.169.254:80 | 8 | the EC2 instance metadata service |
+| Internet hosts -> 10.10.50.208 | the rest | scans of the capture host itself |
+
+NTLFlowLyzer's `vxlan_ip` only selects packets to decapsulate; nothing in it or in the dataset's
+documentation removes the capture host's own packets. The "10.0." prefix would have decapsulated
+nothing here, so BCCC's build or configuration differs at least there (probably the prefix);
+it is not public.
 
 **One flow, packet by packet.** 15.156.215.7:443 -> 10.10.20.164:48278 has 6 packets in the pcap
 (ICMP nesting 0: frames 2905, 2906, 2913, 2914, 2917, 2918) and 8 copies quoted in ICMP errors

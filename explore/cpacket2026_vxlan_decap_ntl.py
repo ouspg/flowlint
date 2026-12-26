@@ -1,9 +1,11 @@
 """Inferred decapsulator for BCCC-cPacket-IDS-2026 pcaps: NTLFlowLyzer d99cd53's own VXLAN logic
 (network_flow_capturer.py), applied to SLL2 input and without the hard-coded "10.0." peer filter.
 --icmp also unwraps the VXLAN packet quoted in ICMP errors, as NTLFlowLyzer's ICMP branch does
-(eth.data.data.data.data.data.data). Writes Ethernet frames with the original timestamps."""
+(eth.data.data.data.data.data.data). --passthrough keeps outer packets that are not VXLAN (the
+capture host's own traffic), as NTLFlowLyzer does. Writes Ethernet frames with the original
+timestamps (a zero Ethernet header is added to passed-through IPv4 packets)."""
 import sys, collections, dpkt
-src, dst = sys.argv[1], sys.argv[2]; with_icmp = '--icmp' in sys.argv
+src, dst = sys.argv[1], sys.argv[2]; with_icmp = '--icmp' in sys.argv; passthrough = '--passthrough' in sys.argv
 st = collections.Counter()
 def vx_payload(ip):
     """VXLAN payload of an outer IP packet, or None (NTL: UDP data, or the ICMP-quoted UDP data)."""
@@ -30,7 +32,10 @@ with open(src, 'rb') as f, open(dst, 'wb') as g:
             st['outer unparsable'] += 1; continue
         pay, how = vx_payload(ip)
         if pay is None:
-            st['outer %s, not decapsulated' % type(ip.data).__name__] += 1; continue
+            st['outer %s, not decapsulated' % type(ip.data).__name__] += 1
+            if passthrough:
+                w.writepkt(b'\x00' * 12 + b'\x08\x00' + buf[20:], ts); st['passed through'] += 1
+            continue
         frame, depth = pay[8:], 1
         while True:                      # nested VXLAN
             try:
