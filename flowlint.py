@@ -59,6 +59,9 @@ COLUMNS = {
     "flow_iat_mean": ["iat mean", "flow iat mean", "flow_iat.avg", "packets_iat_mean"],
     "flow_iat_max": ["iat max", "flow iat max", "packets_iat_max"],
     "flow_iat_min": ["iat min", "flow iat min", "packets_iat_min"],
+    # F6 only (after v4.2): flow_iat_max plus NTLFlowLyzer's packet_IAT_max (the BCCC releases'
+    # name), kept apart so that the registered checks reading flow_iat_max see what they saw.
+    "pkt_iat_max": ["iat max", "flow iat max", "packets_iat_max", "packet_iat_max"],
     "source_file": ["source file", "source_file", "src file", "file"],
     "flow_bytes_s": ["bytes per s", "flow bytes/s", "flow byts/s", "payload_bytes_per_second"],
     "flow_pkts_s": ["pkt per s", "flow packets/s", "flow pkts/s", "flow_pkts_per_sec"],
@@ -333,7 +336,7 @@ def build_view(con, sources):
         {col('fwd_pkts')}, {col('bwd_pkts')}, {col('syn')}, {col('fin')}, {col('rst')},
         {col('psh')}, {col('cwr')}, {col('fwd_psh')}, {col('fwd_urg')},
         {col('fwd_init_win')}, {col('bwd_init_win')}, {col('pkt_len_max')}, {col('pkt_len_min')}, {col('fwd_hdr_len')}, {col('bwd_hdr_len')},
-        {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {text('source_file')},
+        {col('flow_iat_mean')}, {col('flow_iat_max')}, {col('flow_iat_min')}, {col('pkt_iat_max')}, {text('source_file')},
         {col('flow_bytes_s')}, {col('flow_pkts_s')}, {col('idle_min')}, {col('active_max')},
         ({text('src_ip')[:-len(' as src_ip')]} like '%:%') as v6
         from raw""")
@@ -383,7 +386,7 @@ NOT_CIC = "not CICFlowMeter-like"
 # (traffic missing), E extractor error, H file handling, G generic. Old v1-v3 file
 # numbers (C1-C27) map to these in the supplementary material and CHECK_IDS.md.
 CHECK_IDS = {
-    "timestamp_format": "F1", "time_and_length_units": "F2", "inferred_flow_timeout": "F3",
+    "timestamp_format": "F1", "time_and_length_units": "F2", "inferred_flow_timeout": "F3", "inferred_idle_timeout": "F6",
     "timestamp_resolution": "F4", "flow_id_order": "F5",
     "offload_frames": "C1", "disordered_input": "C2", "timestamps_out_of_range": "C3",
     "file_boundaries": "C4", "capture_loss": "C5",

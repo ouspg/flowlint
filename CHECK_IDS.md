@@ -50,3 +50,4 @@ checks. Files are renamed by their first check; the identifier belongs to the ch
 | (new in v4) | ecn_order | G3 |
 | (new in v4.2) | impossible_header_length | E13 |
 | (new after v4.2) | flag_columns_permuted | E14 |
+| (new after v4.2) | inferred_idle_timeout | F6 |
